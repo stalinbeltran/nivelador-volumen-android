@@ -1,0 +1,70 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+// La APK que se instala en el teléfono se firma SIEMPRE con la misma clave.
+// Si cambia la clave, Android no deja instalar la nueva versión encima de la
+// anterior: hay que desinstalar y se pierden los ajustes. Por eso la firma no
+// cae nunca, en silencio, a la clave de depuración de la máquina que compila.
+val variablesDeFirma = listOf("NIV_KEYSTORE_FILE", "NIV_KEYSTORE_PASSWORD")
+val faltanDeFirma = variablesDeFirma.filter { System.getenv(it).isNullOrBlank() }
+
+// En GitHub Actions el número de corrida es el versionCode: crece solo y
+// Android exige que crezca para instalar encima.
+val corrida = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+
+android {
+    namespace = "io.github.stalinbeltran.nivelador"
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = "io.github.stalinbeltran.nivelador"
+        minSdk = 28 // DynamicsProcessing y getStreamVolumeDb
+        targetSdk = 36
+        versionCode = corrida
+        versionName = "0.1.$corrida"
+    }
+
+    signingConfigs {
+        if (faltanDeFirma.isEmpty()) {
+            create("fija") {
+                storeFile = file(System.getenv("NIV_KEYSTORE_FILE"))
+                storePassword = System.getenv("NIV_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("NIV_KEY_ALIAS") ?: "nivelador"
+                keyPassword = System.getenv("NIV_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            if (faltanDeFirma.isEmpty()) signingConfig = signingConfigs.getByName("fija")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+kotlin {
+    jvmToolchain(17)
+}
+
+// R2: sin la clave fija, una release se NIEGA antes de empezar y dice qué falta,
+// en vez de salir verde con una APK que no se instala encima de la anterior.
+val comprobarFirma by tasks.registering {
+    doLast {
+        if (faltanDeFirma.isNotEmpty()) {
+            throw GradleException(
+                "No firmo la release: faltan ${faltanDeFirma.joinToString(", ")}. " +
+                    "La APK para el teléfono la compila GitHub Actions con la clave fija; " +
+                    "en local usa assembleDebug (NO la instales en el teléfono)."
+            )
+        }
+    }
+}
+tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(comprobarFirma) }
