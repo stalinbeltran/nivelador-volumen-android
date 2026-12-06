@@ -53,6 +53,11 @@ con la misma clave (ver «Firma»).
 3. Enciende **Activo**. Sale una notificación fija con el nivel, **Pausar** y **Salir**.
 4. Pon música y fija el nivel que te guste **con los botones de volumen**: ése es el objetivo.
 5. Opcional: el atajo **«Nivelador»** en los ajustes rápidos (lápiz → arrastrarlo).
+6. **«Historial de ajustes»** (v0.3): cada cambio de volumen que hizo la app (↓ bajó, ↑ subió),
+   los tuyos (✋, que fijan el objetivo) y los que el sistema no dejó (⛔), con la hora, el
+   nivel y el objetivo. Resumen de hoy y de la última hora, gráfica del paso en 1/6/24 h y
+   **Compartir** para mandarlo. Se guarda en el teléfono (hasta ~5000 ajustes; los más
+   viejos se descartan) y sobrevive a cerrar la app, **no** a desinstalarla.
 
 **No arranca solo al encender el teléfono**: en Android 15 un servicio de este tipo no
 puede (decisión del 2026-12-06). Se enciende desde la app o el atajo.

@@ -103,19 +103,21 @@ private fun arrancarConPermiso(ctx: Context) {
 
 private fun db(v: Double?) = if (v == null) "—" else String.format(Locale.ROOT, "%.1f dB", v)
 
+private enum class Vista { PRINCIPAL, AYUDA, HISTORIAL }
+
 @Composable
 private fun Pantalla() {
-    var ayuda by remember { mutableStateOf(false) }
-    if (ayuda) {
-        BackHandler { ayuda = false }
-        Ayuda { ayuda = false }
-    } else {
-        Principal { ayuda = true }
+    var vista by remember { mutableStateOf(Vista.PRINCIPAL) }
+    if (vista != Vista.PRINCIPAL) BackHandler { vista = Vista.PRINCIPAL }
+    when (vista) {
+        Vista.AYUDA -> Ayuda { vista = Vista.PRINCIPAL }
+        Vista.HISTORIAL -> Historial { vista = Vista.PRINCIPAL }
+        Vista.PRINCIPAL -> Principal(abrirAyuda = { vista = Vista.AYUDA }, abrirHistorial = { vista = Vista.HISTORIAL })
     }
 }
 
 @Composable
-private fun Principal(abrirAyuda: () -> Unit) {
+private fun Principal(abrirAyuda: () -> Unit, abrirHistorial: () -> Unit) {
     val ctx = LocalContext.current
     val alcance = rememberCoroutineScope()
     val vivo by Estado.flujo.collectAsState()
@@ -200,7 +202,8 @@ private fun Principal(abrirAyuda: () -> Unit) {
             }
         }
 
-        Button(onClick = abrirAyuda, modifier = Modifier.fillMaxWidth()) { Text("Ayuda: que MIUI no la cierre") }
+        Button(onClick = abrirHistorial, modifier = Modifier.fillMaxWidth()) { Text("Historial de ajustes") }
+        OutlinedButton(onClick = abrirAyuda, modifier = Modifier.fillMaxWidth()) { Text("Ayuda: que MIUI no la cierre") }
         OutlinedButton(onClick = { ctx.startActivity(Intent(ctx, DiagnosticoActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) {
             Text("Diagnóstico y calibración")
         }

@@ -178,6 +178,26 @@ class ControlTest {
         assertEquals(-45.0, c.objetivo, 1e-9)
     }
 
+    @Test fun `cada ajuste lleva su evento para el historial`() {
+        val c = control()
+        val eventos = mutableListOf<Control.Evento>()
+        var paso = 10; var t = 0L
+        fun tic(cont: Double) {
+            val d = c.paso(t, cont + tablaRedmi[paso], true, paso)
+            if (d.evento != Control.Evento.NINGUNO) eventos += d.evento
+            d.paso?.let { paso = it }
+            t += 150
+        }
+        repeat(30) { tic(-30.0) }          // en zona: nada
+        assertTrue(eventos.isEmpty())
+        repeat(30) { tic(-20.0) }          // fuerte: BAJA
+        assertEquals(Control.Evento.BAJA, eventos.first())
+        repeat(60) { tic(-32.0) }          // baja el contenido: SUBE
+        assertTrue(Control.Evento.SUBE in eventos)
+        paso = 13; repeat(10) { tic(-32.0) } // a mano
+        assertEquals(Control.Evento.MANUAL, eventos.last())
+    }
+
     @Test fun `sus propios cambios no se toman por cambios a mano`() {
         var avisos = 0
         val c = control(onObjetivo = { avisos++ })

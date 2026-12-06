@@ -28,7 +28,7 @@ android {
         minSdk = 28 // DynamicsProcessing y getStreamVolumeDb
         targetSdk = 36
         versionCode = corrida
-        versionName = "0.2.$corrida" // el tag de la Release es v<versionName> (el CI lo lee de la APK)
+        versionName = "0.3.$corrida" // el tag de la Release es v<versionName> (el CI lo lee de la APK)
     }
 
     signingConfigs {

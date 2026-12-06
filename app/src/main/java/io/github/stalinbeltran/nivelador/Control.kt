@@ -68,7 +68,13 @@ class Control(
     var ciego = false
         private set
 
-    data class Decision(val paso: Int?, val contenidoDb: Double?, val salidaDb: Double?, val motivo: String)
+    /** Lo que merece quedar en el historial (Registro). NINGUNO = tic normal. */
+    enum class Evento { NINGUNO, BAJA, SUBE, MANUAL, CIEGO }
+
+    data class Decision(
+        val paso: Int?, val contenidoDb: Double?, val salidaDb: Double?, val motivo: String,
+        val evento: Evento = Evento.NINGUNO,
+    )
 
     private var nivel: Double? = null          // contenido estimado (dB)
     private var ultimoMs = -1L
@@ -114,9 +120,9 @@ class Control(
             if (n != null) {
                 objetivo = (n + f * dbDePaso(pasoActual)).coerceIn(OBJETIVO_MIN, OBJETIVO_MAX)
                 onObjetivo(objetivo)
-                return Decision(null, n, objetivo, "cambio a mano → nuevo objetivo")
+                return Decision(null, n, objetivo, "cambio a mano → nuevo objetivo", Evento.MANUAL)
             }
-            return Decision(null, null, null, "cambio a mano (sin nivel aún)")
+            return Decision(null, null, null, "cambio a mano (sin nivel aún)", Evento.MANUAL)
         }
 
         // 2. Puerta: sin música, en silencio o asentando, no se estima nada.
@@ -145,9 +151,9 @@ class Control(
                         val volver = pasoAntesDeSospechar
                         if (volver != null && volver != pasoActual) {
                             pasoPuesto = volver; cambioPropioMs = ahoraMs
-                            return Decision(volver, nivel, null, "⚠ el medidor no ve el volumen en esta salida: vuelvo a $volver y paro")
+                            return Decision(volver, nivel, null, "⚠ el medidor no ve el volumen en esta salida: vuelvo a $volver y paro", Evento.CIEGO)
                         }
-                        return Decision(null, nivel, null, "⚠ el medidor no ve el volumen en esta salida: paro")
+                        return Decision(null, nivel, null, "⚠ el medidor no ve el volumen en esta salida: paro", Evento.CIEGO)
                     }
                 }
             }
@@ -210,6 +216,6 @@ class Control(
         val antes = maxOf(crudo ?: medidoDb, medidoDb)
         // Sólo se comprueban las BAJADAS: son las que, sin verse, acaban en el mínimo.
         comprobando = if (esperado <= -2.0) Comprobacion(antes, esperado, ahoraMs, desde) else null
-        return Decision(p, n, salida, motivo)
+        return Decision(p, n, salida, motivo, if (p < desde) Evento.BAJA else Evento.SUBE)
     }
 }

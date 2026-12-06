@@ -97,6 +97,12 @@ class NiveladorService : Service() {
         override fun onAudioDevicesRemoved(d: Array<out AudioDeviceInfo>?) { forzarSalida = true }
     }
 
+    private val registro by lazy { Registro.de(filesDir) }
+
+    private fun anotar(tipo: String, de: Int, a: Int, nivel: Double?, motivo: String) =
+        registro.anotar(Ajuste(System.currentTimeMillis(), tipo, de, a, nivel, control.objetivo,
+            Calibracion.nombreSalida(tipoSalida), motivo))
+
     private val control = Control(
         dbDePaso = { p -> tabla.getOrElse(p) { -96.0 } },
         onObjetivo = { db -> alcance.launch { RepoAjustes.objetivo(applicationContext, db) } },
@@ -221,6 +227,7 @@ class NiveladorService : Service() {
         // Un paso que cambia puede ser una salida nueva: se mira antes de decidir nada.
         revisarSalida(ahora, forzar = forzarSalida || (pasoVisto >= 0 && paso != pasoVisto))
         forzarSalida = false
+        val pasoPrevio = pasoVisto
         pasoVisto = paso
         val musica = audio.isMusicActive
         val medido = if (v.getMeasurementPeakRms(medida) == Visualizer.SUCCESS) medida.mRms / 100.0 else -96.0
@@ -235,12 +242,21 @@ class NiveladorService : Service() {
         if (!pausado) {
             val d = control.paso(ahora, medido, musica, paso)
             motivo = d.motivo; contenido = d.contenidoDb; salida = d.salidaDb
+            // MANUAL: sin "nivel" (lo de entonces es el objetivo nuevo, que ya va en su
+            // columna). CIEGO sin paso: se anota aquí; con paso, al aplicarlo.
+            when (d.evento) {
+                Control.Evento.MANUAL -> anotar("MANUAL", if (pasoPrevio >= 0) pasoPrevio else paso, paso, null, d.motivo)
+                Control.Evento.CIEGO -> if (d.paso == null) anotar("CIEGO", paso, paso, null, d.motivo)
+                else -> {}
+            }
             d.paso?.let { pedido ->
                 try {
                     audio.setStreamVolume(S, pedido, 0)
                     pasoVisto = pedido
+                    anotar(d.evento.name, paso, pedido, d.salidaDb, d.motivo) // sólo si se pidió de verdad
                 } catch (e: Throwable) {
                     motivo = "el sistema no dejó cambiar el volumen: ${e.message}"
+                    anotar("NO_APLICADO", paso, paso, d.salidaDb, motivo)
                 }
                 // ¿Se aplicó? (el aviso de volumen seguro con auriculares puede impedirlo).
                 // Si no, Control no debe tomarlo después por un cambio a mano.
@@ -249,6 +265,7 @@ class NiveladorService : Service() {
                     if (enMarcha && real != pedido) {
                         control.noAplicado(real)
                         pasoVisto = real
+                        anotar("NO_APLICADO", pedido, real, null, "pedí $pedido y el sistema dejó $real")
                         Log.w(TAG, "pedí el paso $pedido y quedó $real")
                     }
                 }, 400)
