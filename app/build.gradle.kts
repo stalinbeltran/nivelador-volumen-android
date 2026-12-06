@@ -11,10 +11,12 @@ val variablesDeFirma = listOf("NIV_KEYSTORE_FILE", "NIV_KEYSTORE_PASSWORD")
 val faltanDeFirma = variablesDeFirma.filter { System.getenv(it).isNullOrBlank() }
 
 // Android exige que el versionCode crezca para instalar encima. En GitHub
-// Actions es 100 + número de corrida, así que siempre supera al 1 de la única
-// APK publicada a mano (v0.1.1, compilada con la misma clave antes de que
-// existiera el CI) y a cualquier compilación local.
-val corrida = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()?.let { 100 + it } ?: 1
+// Actions es 100 + número de corrida. Mientras el CI no esté activo, las Releases
+// se compilan a mano con la misma clave y NIV_VERSION_CODE < 100 (v0.1.1, v0.1.2…),
+// así que cualquier APK del CI las supera. Sin nada, 1.
+val corrida = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()?.let { 100 + it }
+    ?: System.getenv("NIV_VERSION_CODE")?.toIntOrNull()
+    ?: 1
 
 android {
     namespace = "io.github.stalinbeltran.nivelador"

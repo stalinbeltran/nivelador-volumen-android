@@ -38,6 +38,7 @@ import kotlin.math.sqrt
  *  3. ¿Mide la señal ANTES o DESPUÉS del volumen del sistema? (tabla por paso)
  *  4. ¿Cuántos pasos tiene el volumen de música y cuántos dB es cada uno?
  *  5. ¿La app puede mover el volumen del sistema?
+ *  6. (v0.1.2) La 3 con señal CONSTANTE: ver Calibracion.kt.
  *
  * Todo sale en un texto de diagnóstico que se copia o se comparte.
  */
@@ -47,6 +48,7 @@ class MainActivity : Activity() {
     private val pisoDb = -70.0 // por debajo, se cuenta como silencio y no entra en la tabla por paso
 
     private lateinit var audio: AudioManager
+    private lateinit var cal: Calibracion
     private val reloj = Handler(Looper.getMainLooper())
     private var visualizer: Visualizer? = null
     private var errorVisualizer: String? = null
@@ -91,6 +93,8 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         audio = getSystemService(AUDIO_SERVICE) as AudioManager
+        cal = Calibracion(audio, getSharedPreferences("nivelador", MODE_PRIVATE))
+        cal.restaurarPendiente()?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
         construirPantalla()
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             arrancarVisualizer()
@@ -111,7 +115,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         reloj.removeCallbacksAndMessages(null)
-        visualizer?.release()
+        try { cal.cancelar("se cerró la app") } finally { visualizer?.release() }
         super.onDestroy()
     }
 
@@ -169,9 +173,13 @@ class MainActivity : Activity() {
             ondaDb = if (rms > 0) 20 * log10(rms) else Double.NEGATIVE_INFINITY
         }
 
+        // El ruido de la calibración también es "música": no entra en las estadísticas.
+        val calibrando = cal.ocupada()
+        cal.muestra(rmsDb, ondaDb)
+
         val t = if (enPrimerPlano) primerPlano else segundoPlano
         t.muestras++
-        if (musica) {
+        if (musica && !calibrando) {
             t.conMusica++
             if (rmsDb <= -96.0) t.ceroRmsConMusica++
             if (ondaDb == null || ondaDb == Double.NEGATIVE_INFINITY) t.ceroOndaConMusica++
@@ -193,7 +201,7 @@ class MainActivity : Activity() {
             paso, if (musica) "" else " · (sin música)",
         )
         vBarra.progress = ((rmsDb + 96) * 10).toInt().coerceIn(0, 960)
-        vVeredicto.text = veredicto()
+        vVeredicto.text = if (cal.activa) cal.estado() + "\n" + veredicto() else veredicto()
         if (tics++ % 7 == 0) vDiag.text = diagnostico() // ~1 s: el texto entero no cambia más rápido
     }
 
@@ -297,6 +305,7 @@ class MainActivity : Activity() {
         sb.append("  salidas conectadas (tipos AudioDeviceInfo): $salidas\n")
         sb.append("  dB por paso (getStreamVolumeDb):\n").append(tablaDb())
         sb.append("\n-- 5. control de volumen --\n  $pruebaVolumen\n")
+        sb.append("\n-- 6. calibración con ruido constante --\n  ${cal.resultado}\n")
         return sb.toString()
     }
 
@@ -311,7 +320,8 @@ class MainActivity : Activity() {
             text = "Cómo usarla: pon música en Spotify (o YouTube), vuelve aquí ~10 s, " +
                 "sal a la pantalla de inicio ~30 s con la música sonando, vuelve, " +
                 "cambia el volumen con los botones físicos (varios pasos, unos segundos en cada uno), " +
-                "toca «Probar control de volumen» y comparte el diagnóstico."
+                "toca «Probar control de volumen», pausa la música, toca «Calibrar» " +
+                "(suena un ruido ~15 s y el volumen baja solo) y comparte el diagnóstico."
             textSize = 14f
         })
         vNivel = TextView(this).apply { textSize = 18f; setTypeface(typeface, Typeface.BOLD); setPadding(0, pad, 0, 0) }
@@ -320,6 +330,22 @@ class MainActivity : Activity() {
         col.addView(vBarra)
         vVeredicto = TextView(this).apply { textSize = 15f; setPadding(0, pad / 2, 0, pad / 2) }
         col.addView(vVeredicto)
+        col.addView(Button(this).apply {
+            text = "Calibrar (~15 s · pausa la música antes)"
+            setOnClickListener {
+                if (cal.activa) {
+                    cal.cancelar("la cancelaste tú")
+                } else {
+                    val motivo = if (visualizer == null) "el medidor no arrancó: sin él no hay nada que calibrar"
+                    else cal.iniciar()
+                    Toast.makeText(
+                        this@MainActivity,
+                        motivo ?: "Calibrando: sonará un ruido suave y el volumen irá bajando. Toca otra vez para cancelar.",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+            }
+        })
         col.addView(Button(this).apply {
             text = "Probar control de volumen"
             setOnClickListener { probarControlDeVolumen() }

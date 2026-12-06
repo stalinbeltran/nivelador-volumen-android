@@ -10,6 +10,8 @@ lo demás:
 3. ¿Mide la señal **antes o después** del volumen del sistema? (tabla nivel × paso)
 4. ¿Cuántos **pasos** tiene el volumen de música y cuántos **dB** es cada uno?
 5. ¿La app puede **mover** el volumen del sistema?
+6. *(v0.1.2)* La 3 con señal **constante**: la app reproduce su propio ruido a −24 dBFS
+   y baja ella misma el volumen paso a paso (nunca por encima del actual, y lo restaura).
 
 Si la 1 sale en ceros, el plan sin «sesiones de audio» no funciona en este equipo y
 habría que pasar a AudioPlaybackCapture (hoy fuera de alcance).
@@ -32,7 +34,9 @@ con la misma clave (ver «Firma»).
 2. Sal a la pantalla de inicio ~30 s **con la música sonando** y vuelve.
 3. Cambia el volumen con los botones físicos: varios pasos, unos segundos en cada uno.
 4. Toca **«Probar control de volumen»** (baja un paso y lo restaura).
-5. **«Compartir diagnóstico»** → Telegram.
+5. **Pausa la música** y toca **«Calibrar»**: suena un ruido suave ~15 s mientras el
+   volumen baja solo. Otra pulsación la cancela.
+6. **«Compartir diagnóstico»** → Telegram.
 
 El diagnóstico se commitea en [`diagnosticos/`](diagnosticos/) con su fecha: es un dato
 de ESTE teléfono que no se puede medir desde ningún otro sitio.
@@ -41,9 +45,9 @@ de ESTE teléfono que no se puede medir desde ningún otro sitio.
 
 ⚠ **Estado al 2026-12-06: el CI todavía NO está activo.** El token con el que trabaja
 Claude no tiene los permisos *Workflows* ni *Secrets*, así que el workflow espera en
-[`ci/apk.yml`](ci/apk.yml) (fuera de `.github/workflows/` para poder empujarlo) y la
-única Release, **v0.1.1**, se compiló a mano en el dev con **la misma clave fija**
-(huella comprobada contra `firma.sha256`). Al dar esos permisos: mover `ci/apk.yml` a
+[`ci/apk.yml`](ci/apk.yml) (fuera de `.github/workflows/` para poder empujarlo) y las
+Releases (**v0.1.1**, **v0.1.2**…) se compilan a mano en el dev con **la misma clave
+fija** (huella comprobada contra `firma.sha256`) y `NIV_VERSION_CODE=<n>` (< 100). Al dar esos permisos: mover `ci/apk.yml` a
 `.github/workflows/` y cargar los dos secretos.
 
 Todas las APK que van al teléfono las compila GitHub Actions
