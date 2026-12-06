@@ -1,0 +1,34 @@
+=== Nivelador · diagnóstico de la prueba ===
+cuándo: 2026-12-06 15:24:14 UTC · midiendo desde hace 112 s
+app: 0.1.1 (1)
+equipo: Xiaomi 23028RA60L (tapas) · Android 15 (SDK 35)
+MIUI: V816 · HyperOS: OS2.0 · build: OS2.0.208.0.VMTMIXM
+permiso micrófono: concedido
+Visualizer(0): creado · captura 1024 · 48000 Hz · escala AS_PLAYED
+
+-- 1-2. ¿ve el audio? --
+Primer plano: ✅ ve el audio (0 % en cero con música)
+Segundo plano: ✅ ve el audio (14 % en cero con música)
+primer plano: muestras 312 · con música 272 · RMS en cero 0 · onda plana 0 · RMS medio -32.8 dBFS · rango -47.1…-18.6
+segundo plano: muestras 344 · con música 277 · RMS en cero 38 · onda plana 104 · RMS medio -43.3 dBFS · rango -65.9…-29.2
+
+-- 3. nivel medido por paso de volumen (sólo con música y > -70.0 dB) --
+  paso  8: RMS -59.5 dBFS · onda — · n=6
+  paso  9: RMS -60.3 dBFS · onda — · n=12
+  paso 10: RMS -40.1 dBFS · onda -40.5 · n=151
+  paso 11: RMS -39.8 dBFS · onda -42.2 · n=57
+  paso 12: RMS -41.0 dBFS · onda -45.8 · n=5
+  paso 13: RMS -39.9 dBFS · onda -41.0 · n=10
+  paso 14: RMS -35.8 dBFS · onda -37.4 · n=28
+  paso 15: RMS -34.1 dBFS · onda -32.6 · n=242
+
+-- 4. pasos del volumen de música --
+  mínimo 0 · máximo 15 · actual 10
+  salidas conectadas (tipos AudioDeviceInfo): 1, 2, 18
+  dB por paso (getStreamVolumeDb):
+  altavoz: 0:-inf 1:-60.0 2:-50.0 3:-41.0 4:-38.0 5:-33.0 6:-29.5 7:-25.5 8:-22.5 9:-19.0 10:-15.0 11:-11.6 12:-9.2 13:-6.5 14:-3.0 15:0.0
+  auricular cable: 0:-80.0 1:-60.0 2:-50.0 3:-41.0 4:-38.0 5:-33.0 6:-29.5 7:-25.5 8:-22.5 9:-19.0 10:-15.0 11:-11.6 12:-9.2 13:-6.5 14:-3.0 15:0.0
+  bluetooth: 0:-80.0 1:-60.0 2:-50.0 3:-41.0 4:-38.0 5:-33.0 6:-29.5 7:-25.5 8:-22.5 9:-19.0 10:-15.0 11:-11.6 12:-9.2 13:-6.5 14:-3.0 15:0.0
+
+-- 5. control de volumen --
+  ✅ pedí 15→14, leí 14; restaurado a 15
