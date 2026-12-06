@@ -10,9 +10,11 @@ plugins {
 val variablesDeFirma = listOf("NIV_KEYSTORE_FILE", "NIV_KEYSTORE_PASSWORD")
 val faltanDeFirma = variablesDeFirma.filter { System.getenv(it).isNullOrBlank() }
 
-// En GitHub Actions el número de corrida es el versionCode: crece solo y
-// Android exige que crezca para instalar encima.
-val corrida = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+// Android exige que el versionCode crezca para instalar encima. En GitHub
+// Actions es 100 + número de corrida, así que siempre supera al 1 de la única
+// APK publicada a mano (v0.1.1, compilada con la misma clave antes de que
+// existiera el CI) y a cualquier compilación local.
+val corrida = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()?.let { 100 + it } ?: 1
 
 android {
     namespace = "io.github.stalinbeltran.nivelador"
@@ -23,7 +25,7 @@ android {
         minSdk = 28 // DynamicsProcessing y getStreamVolumeDb
         targetSdk = 36
         versionCode = corrida
-        versionName = "0.1.$corrida"
+        versionName = "0.1.$corrida" // el tag de la Release es v<versionName>
     }
 
     signingConfigs {
