@@ -1,6 +1,7 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 // La APK que se instala en el teléfono se firma SIEMPRE con la misma clave.
@@ -27,7 +28,7 @@ android {
         minSdk = 28 // DynamicsProcessing y getStreamVolumeDb
         targetSdk = 36
         versionCode = corrida
-        versionName = "0.1.$corrida" // el tag de la Release es v<versionName>
+        versionName = "0.2.$corrida" // el tag de la Release es v<versionName> (el CI lo lee de la APK)
     }
 
     signingConfigs {
@@ -48,6 +49,10 @@ android {
         }
     }
 
+    buildFeatures {
+        compose = true
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -56,6 +61,19 @@ android {
 
 kotlin {
     jvmToolchain(17)
+}
+
+// Versiones de 2025, no las últimas: las de finales de 2026 pueden exigir
+// compileSdk 37 y AGP 9, que este proyecto no usa todavía.
+dependencies {
+    implementation(platform("androidx.compose:compose-bom:2025.10.01"))
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.activity:activity-compose:1.11.0")
+    implementation("androidx.core:core-ktx:1.17.0")
+    implementation("androidx.datastore:datastore-preferences:1.1.7")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    testImplementation("junit:junit:4.13.2")
 }
 
 // R2: sin la clave fija, una release se NIEGA antes de empezar y dice qué falta,

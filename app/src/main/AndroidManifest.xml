@@ -4,20 +4,53 @@
     <!-- El Visualizer sobre la sesión 0 (la mezcla global) exige los dos. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Sin RECEIVE_BOOT_COMPLETED a propósito: en Android 15 un servicio mediaPlayback
+         no puede arrancar al encender (decisión del 2026-12-06). -->
 
     <application
         android:allowBackup="false"
-        android:label="Nivelador · prueba"
+        android:label="Nivelador"
         android:icon="@android:drawable/ic_lock_silent_mode_off"
-        android:theme="@android:style/Theme.DeviceDefault">
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:screenOrientation="portrait">
+            android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".DiagnosticoActivity"
+            android:exported="false"
+            android:label="Nivelador · diagnóstico"
+            android:theme="@android:style/Theme.DeviceDefault"
+            android:screenOrientation="portrait" />
+
+        <service
+            android:name=".NiveladorService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
+        <service
+            android:name=".AtajoTile"
+            android:exported="true"
+            android:icon="@android:drawable/ic_lock_silent_mode_off"
+            android:label="Nivelador"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
+        </service>
     </application>
 </manifest>

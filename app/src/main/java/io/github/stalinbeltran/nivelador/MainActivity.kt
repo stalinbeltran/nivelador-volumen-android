@@ -1,380 +1,249 @@
 package io.github.stalinbeltran.nivelador
 
 import android.Manifest
-import android.app.Activity
-import android.content.ClipData
-import android.content.ClipboardManager
+import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Typeface
-import android.media.AudioDeviceInfo
-import android.media.AudioManager
-import android.media.audiofx.Visualizer
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.ProgressBar
-import android.widget.ScrollView
-import android.widget.TextView
+import android.os.PowerManager
+import android.provider.Settings
 import android.widget.Toast
-import java.text.SimpleDateFormat
-import java.util.Date
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import java.util.Locale
-import java.util.TimeZone
-import kotlin.math.log10
-import kotlin.math.max
-import kotlin.math.min
-import kotlin.math.sqrt
 
-/**
- * PRUEBA, no es el nivelador. Contesta, en ESTE teléfono, las preguntas de las
- * que depende la app entera:
- *
- *  1. ¿El Visualizer sobre la sesión 0 (la mezcla global) ve el audio, o da ceros?
- *  2. ¿Lo sigue viendo con la app en segundo plano? (el nivelador vive ahí)
- *  3. ¿Mide la señal ANTES o DESPUÉS del volumen del sistema? (tabla por paso)
- *  4. ¿Cuántos pasos tiene el volumen de música y cuántos dB es cada uno?
- *  5. ¿La app puede mover el volumen del sistema?
- *  6. (v0.1.2) La 3 con señal CONSTANTE: ver Calibracion.kt.
- *
- * Todo sale en un texto de diagnóstico que se copia o se comparte.
- */
-class MainActivity : Activity() {
+class MainActivity : ComponentActivity() {
 
-    private val periodoMs = 150L
-    private val pisoDb = -70.0 // por debajo, se cuenta como silencio y no entra en la tabla por paso
-
-    private lateinit var audio: AudioManager
-    private lateinit var cal: Calibracion
-    private val reloj = Handler(Looper.getMainLooper())
-    private var visualizer: Visualizer? = null
-    private var errorVisualizer: String? = null
-    private var onda = ByteArray(0)
-    private val medida = Visualizer.MeasurementPeakRms()
-    private var enPrimerPlano = true
-    private var pruebaVolumen = "no hecha (botón «Probar control de volumen»)"
-    private val inicio = System.currentTimeMillis()
-    private var tics = 0
-    // getprop lanza un proceso: se lee UNA vez, no en cada medida.
-    private val miui by lazy { getprop("ro.miui.ui.version.name") }
-    private val hyperos by lazy { getprop("ro.mi.os.version.name") }
-
-    private class Tramo {
-        var muestras = 0
-        var conMusica = 0
-        var ceroRmsConMusica = 0   // getMeasurementPeakRms en el suelo (-96 dB) con música sonando
-        var ceroOndaConMusica = 0  // forma de onda plana con música sonando
-        var sumaRmsDb = 0.0
-        var nRms = 0
-        var minRmsDb = 0.0
-        var maxRmsDb = -96.0
+    companion object {
+        /** El atajo abre la app con esto cuando Android no le deja arrancar el servicio él solo. */
+        const val EXTRA_ARRANCAR = "arrancar"
     }
-
-    private val primerPlano = Tramo()
-    private val segundoPlano = Tramo()
-
-    private class PorPaso {
-        var n = 0
-        var sumaRmsDb = 0.0
-        var sumaOndaDb = 0.0
-        var nOnda = 0
-    }
-
-    private val porPaso = sortedMapOf<Int, PorPaso>()
-
-    private lateinit var vNivel: TextView
-    private lateinit var vBarra: ProgressBar
-    private lateinit var vVeredicto: TextView
-    private lateinit var vDiag: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        audio = getSystemService(AUDIO_SERVICE) as AudioManager
-        cal = Calibracion(audio, getSharedPreferences("nivelador", MODE_PRIVATE))
-        cal.restaurarPendiente()?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
-        construirPantalla()
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            arrancarVisualizer()
-        } else {
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
-        }
-        reloj.post(tic)
-    }
-
-    override fun onRequestPermissionsResult(code: Int, permisos: Array<out String>, res: IntArray) {
-        super.onRequestPermissionsResult(code, permisos, res)
-        if (res.firstOrNull() == PackageManager.PERMISSION_GRANTED) arrancarVisualizer()
-        else errorVisualizer = "permiso de micrófono DENEGADO: sin él el Visualizer no mide nada"
-    }
-
-    override fun onResume() { super.onResume(); enPrimerPlano = true }
-    override fun onPause() { super.onPause(); enPrimerPlano = false }
-
-    override fun onDestroy() {
-        reloj.removeCallbacksAndMessages(null)
-        try { cal.cancelar("se cerró la app") } finally { visualizer?.release() }
-        super.onDestroy()
-    }
-
-    private fun arrancarVisualizer() {
-        if (visualizer != null) return
-        try {
-            val v = Visualizer(0)
-            v.enabled = false
-            val rango = Visualizer.getCaptureSizeRange()
-            v.captureSize = rango[1]
-            // AS_PLAYED: la forma de onda refleja el volumen real; NORMALIZED la
-            // auto-amplifica y no serviría para medir nivel.
-            v.scalingMode = Visualizer.SCALING_MODE_AS_PLAYED
-            v.measurementMode = Visualizer.MEASUREMENT_MODE_PEAK_RMS
-            onda = ByteArray(v.captureSize)
-            v.enabled = true
-            visualizer = v
-            errorVisualizer = null
-        } catch (e: Throwable) {
-            errorVisualizer = "no se pudo crear Visualizer(0): ${e.javaClass.simpleName}: ${e.message}"
-        }
-    }
-
-    private val tic = object : Runnable {
-        override fun run() {
-            medir()
-            reloj.postDelayed(this, periodoMs)
-        }
-    }
-
-    private fun medir() {
-        val v = visualizer
-        val musica = audio.isMusicActive
-        val paso = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
-        if (v == null) {
-            vNivel.text = "—"
-            vVeredicto.text = "❌ " + (errorVisualizer ?: "Visualizer sin arrancar")
-            vDiag.text = diagnostico()
-            return
-        }
-        var rmsDb = -96.0
-        var picoDb = -96.0
-        if (v.getMeasurementPeakRms(medida) == Visualizer.SUCCESS) {
-            rmsDb = medida.mRms / 100.0
-            picoDb = medida.mPeak / 100.0
-        }
-        var ondaDb: Double? = null
-        if (v.getWaveForm(onda) == Visualizer.SUCCESS) {
-            var suma = 0.0
-            for (b in onda) {
-                val x = ((b.toInt() and 0xFF) - 128) / 128.0
-                suma += x * x
-            }
-            val rms = sqrt(suma / onda.size)
-            ondaDb = if (rms > 0) 20 * log10(rms) else Double.NEGATIVE_INFINITY
-        }
-
-        // El ruido de la calibración también es "música": no entra en las estadísticas.
-        val calibrando = cal.ocupada()
-        cal.muestra(rmsDb, ondaDb)
-
-        val t = if (enPrimerPlano) primerPlano else segundoPlano
-        t.muestras++
-        if (musica && !calibrando) {
-            t.conMusica++
-            if (rmsDb <= -96.0) t.ceroRmsConMusica++
-            if (ondaDb == null || ondaDb == Double.NEGATIVE_INFINITY) t.ceroOndaConMusica++
-            if (rmsDb > -96.0) {
-                t.sumaRmsDb += rmsDb; t.nRms++
-                t.minRmsDb = if (t.nRms == 1) rmsDb else min(t.minRmsDb, rmsDb)
-                t.maxRmsDb = max(t.maxRmsDb, rmsDb)
-            }
-            if (rmsDb > pisoDb) {
-                val p = porPaso.getOrPut(paso) { PorPaso() }
-                p.n++; p.sumaRmsDb += rmsDb
-                if (ondaDb != null && ondaDb.isFinite()) { p.sumaOndaDb += ondaDb; p.nOnda++ }
+        if (intent?.getBooleanExtra(EXTRA_ARRANCAR, false) == true) arrancarConPermiso(this)
+        setContent {
+            MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
+                Surface(Modifier.fillMaxSize()) { Pantalla() }
             }
         }
+    }
+}
 
-        vNivel.text = String.format(
-            Locale.ROOT, "RMS %.1f dBFS · pico %.1f · onda %s · paso %d%s",
-            rmsDb, picoDb, ondaDb?.let { if (it.isFinite()) String.format(Locale.ROOT, "%.1f", it) else "plana" } ?: "?",
-            paso, if (musica) "" else " · (sin música)",
-        )
-        vBarra.progress = ((rmsDb + 96) * 10).toInt().coerceIn(0, 960)
-        vVeredicto.text = if (cal.activa) cal.estado() + "\n" + veredicto() else veredicto()
-        if (tics++ % 7 == 0) vDiag.text = diagnostico() // ~1 s: el texto entero no cambia más rápido
+private fun tienePermisoMic(ctx: Context) =
+    ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+private fun arrancarConPermiso(ctx: Context) {
+    if (!tienePermisoMic(ctx)) {
+        Toast.makeText(ctx, "Falta el permiso de micrófono: ábrelo desde la app", Toast.LENGTH_LONG).show()
+        return
+    }
+    NiveladorService.arrancar(ctx)?.let { Toast.makeText(ctx, "No pude arrancar: $it", Toast.LENGTH_LONG).show() }
+}
+
+private fun db(v: Double?) = if (v == null) "—" else String.format(Locale.ROOT, "%.1f dB", v)
+
+@Composable
+private fun Pantalla() {
+    var ayuda by remember { mutableStateOf(false) }
+    if (ayuda) {
+        BackHandler { ayuda = false }
+        Ayuda { ayuda = false }
+    } else {
+        Principal { ayuda = true }
+    }
+}
+
+@Composable
+private fun Principal(abrirAyuda: () -> Unit) {
+    val ctx = LocalContext.current
+    val alcance = rememberCoroutineScope()
+    val vivo by Estado.flujo.collectAsState()
+    val ajustes by RepoAjustes.flujo(ctx).collectAsState(initial = null)
+
+    val permisos = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
+        if (r[Manifest.permission.RECORD_AUDIO] == false)
+            Toast.makeText(ctx, "Sin micrófono el nivelador no puede medir lo que suena", Toast.LENGTH_LONG).show()
+    }
+    LaunchedEffect(Unit) {
+        val faltan = mutableListOf<String>()
+        if (!tienePermisoMic(ctx)) faltan += Manifest.permission.RECORD_AUDIO
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) faltan += Manifest.permission.POST_NOTIFICATIONS
+        if (faltan.isNotEmpty()) permisos.launch(faltan.toTypedArray())
     }
 
-    private fun veredictoDe(t: Tramo): String {
-        if (t.conMusica < 30) return "⏳ faltan muestras con música (${t.conMusica}/30)"
-        val ceros = 100.0 * t.ceroRmsConMusica / t.conMusica
-        return if (ceros >= 90) String.format(Locale.ROOT, "❌ NO ve el audio (%.0f %% en cero con música)", ceros)
-        else String.format(Locale.ROOT, "✅ ve el audio (%.0f %% en cero con música)", ceros)
-    }
+    Column(
+        Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Nivelador de volumen", style = MaterialTheme.typography.headlineSmall)
 
-    private fun veredicto(): String =
-        "Primer plano: ${veredictoDe(primerPlano)}\nSegundo plano: ${veredictoDe(segundoPlano)}"
-
-    private fun probarControlDeVolumen() {
-        val s = AudioManager.STREAM_MUSIC
-        val antes = audio.getStreamVolume(s)
-        val minimo = audio.getStreamMinVolume(s)
-        // Se prueba BAJANDO un paso (seguro); sólo si ya está en el mínimo, se sube uno.
-        val objetivo = if (antes > minimo) antes - 1 else antes + 1
-        try {
-            audio.setStreamVolume(s, objetivo, 0)
-        } catch (e: Throwable) {
-            pruebaVolumen = "❌ setStreamVolume lanzó ${e.javaClass.simpleName}: ${e.message}"
-            return
-        }
-        reloj.postDelayed({
-            val leido = audio.getStreamVolume(s)
-            audio.setStreamVolume(s, antes, 0)
-            reloj.postDelayed({
-                val restaurado = audio.getStreamVolume(s)
-                pruebaVolumen = (if (leido == objetivo) "✅" else "❌") +
-                    " pedí $antes→$objetivo, leí $leido; restaurado a $restaurado"
-            }, 300)
-        }, 400)
-    }
-
-    private fun getprop(nombre: String): String = try {
-        val p = Runtime.getRuntime().exec(arrayOf("getprop", nombre))
-        p.inputStream.bufferedReader().readText().trim().ifEmpty { "—" }
-    } catch (e: Throwable) { "?" }
-
-    private fun tablaDb(): String {
-        val s = AudioManager.STREAM_MUSIC
-        val sb = StringBuilder()
-        val tipos = listOf(
-            AudioDeviceInfo.TYPE_BUILTIN_SPEAKER to "altavoz",
-            AudioDeviceInfo.TYPE_WIRED_HEADPHONES to "auricular cable",
-            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP to "bluetooth",
-        )
-        for ((tipo, nombre) in tipos) {
-            sb.append("  $nombre:")
-            try {
-                for (i in audio.getStreamMinVolume(s)..audio.getStreamMaxVolume(s)) {
-                    val db = audio.getStreamVolumeDb(s, i, tipo)
-                    sb.append(if (db.isFinite()) String.format(Locale.ROOT, " %d:%.1f", i, db) else " $i:-inf")
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Activo", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    Switch(checked = vivo.corriendo, onCheckedChange = { on ->
+                        if (on) arrancarConPermiso(ctx) else ctx.startService(NiveladorService.intent(ctx, NiveladorService.SALIR))
+                    })
                 }
-            } catch (e: Throwable) {
-                sb.append(" ? (${e.javaClass.simpleName})")
-            }
-            sb.append('\n')
-        }
-        return sb.toString()
-    }
-
-    private fun tramoTexto(t: Tramo): String {
-        val media = if (t.nRms > 0) String.format(Locale.ROOT, "%.1f", t.sumaRmsDb / t.nRms) else "—"
-        val rango = if (t.nRms > 0) String.format(Locale.ROOT, "%.1f…%.1f", t.minRmsDb, t.maxRmsDb) else "—"
-        return "muestras ${t.muestras} · con música ${t.conMusica} · " +
-            "RMS en cero ${t.ceroRmsConMusica} · onda plana ${t.ceroOndaConMusica} · " +
-            "RMS medio $media dBFS · rango $rango"
-    }
-
-    private fun diagnostico(): String {
-        val s = AudioManager.STREAM_MUSIC
-        val ahora = SimpleDateFormat("yyyy-MM-dd HH:mm:ss 'UTC'", Locale.ROOT)
-            .apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date())
-        val v = visualizer
-        val salidas = try {
-            audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).joinToString(", ") { "${it.type}" }
-        } catch (e: Throwable) { "?" }
-        val sb = StringBuilder()
-        sb.append("=== Nivelador · diagnóstico de la prueba ===\n")
-        sb.append("cuándo: $ahora · midiendo desde hace ${(System.currentTimeMillis() - inicio) / 1000} s\n")
-        val version = try { packageManager.getPackageInfo(packageName, 0).let { "${it.versionName} (${it.longVersionCode})" } } catch (e: Throwable) { "?" }
-        sb.append("app: $version\n")
-        sb.append("equipo: ${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE}) · Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})\n")
-        sb.append("MIUI: $miui · HyperOS: $hyperos · build: ${Build.VERSION.INCREMENTAL}\n")
-        sb.append("permiso micrófono: ${if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) "concedido" else "NO"}\n")
-        sb.append("Visualizer(0): ${if (v != null) "creado · captura ${v.captureSize} · ${v.samplingRate / 1000} Hz · escala AS_PLAYED" else errorVisualizer ?: "—"}\n")
-        sb.append("\n-- 1-2. ¿ve el audio? --\n${veredicto()}\n")
-        sb.append("primer plano: ${tramoTexto(primerPlano)}\n")
-        sb.append("segundo plano: ${tramoTexto(segundoPlano)}\n")
-        sb.append("\n-- 3. nivel medido por paso de volumen (sólo con música y > $pisoDb dB) --\n")
-        if (porPaso.isEmpty()) sb.append("  (vacío: cambia el volumen con música sonando)\n")
-        for ((paso, p) in porPaso) {
-            val onda = if (p.nOnda > 0) String.format(Locale.ROOT, "%.1f", p.sumaOndaDb / p.nOnda) else "—"
-            sb.append(String.format(Locale.ROOT, "  paso %2d: RMS %.1f dBFS · onda %s · n=%d\n", paso, p.sumaRmsDb / p.n, onda, p.n))
-        }
-        sb.append("\n-- 4. pasos del volumen de música --\n")
-        sb.append("  mínimo ${audio.getStreamMinVolume(s)} · máximo ${audio.getStreamMaxVolume(s)} · actual ${audio.getStreamVolume(s)}\n")
-        sb.append("  salidas conectadas (tipos AudioDeviceInfo): $salidas\n")
-        sb.append("  dB por paso (getStreamVolumeDb):\n").append(tablaDb())
-        sb.append("\n-- 5. control de volumen --\n  $pruebaVolumen\n")
-        sb.append("\n-- 6. calibración con ruido constante --\n  ${cal.resultado}\n")
-        return sb.toString()
-    }
-
-    private fun construirPantalla() {
-        val d = resources.displayMetrics.density
-        val pad = (16 * d).toInt()
-        val col = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, pad)
-        }
-        col.addView(TextView(this).apply {
-            text = "Cómo usarla: pon música en Spotify (o YouTube), vuelve aquí ~10 s, " +
-                "sal a la pantalla de inicio ~30 s con la música sonando, vuelve, " +
-                "cambia el volumen con los botones físicos (varios pasos, unos segundos en cada uno), " +
-                "toca «Probar control de volumen», pausa la música, toca «Calibrar» " +
-                "(suena un ruido ~15 s y el volumen baja solo) y comparte el diagnóstico."
-            textSize = 14f
-        })
-        vNivel = TextView(this).apply { textSize = 18f; setTypeface(typeface, Typeface.BOLD); setPadding(0, pad, 0, 0) }
-        col.addView(vNivel)
-        vBarra = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 960 }
-        col.addView(vBarra)
-        vVeredicto = TextView(this).apply { textSize = 15f; setPadding(0, pad / 2, 0, pad / 2) }
-        col.addView(vVeredicto)
-        col.addView(Button(this).apply {
-            text = "Calibrar (~15 s · pausa la música antes)"
-            setOnClickListener {
-                if (cal.activa) {
-                    cal.cancelar("la cancelaste tú")
-                } else {
-                    val motivo = if (visualizer == null) "el medidor no arrancó: sin él no hay nada que calibrar"
-                    else cal.iniciar()
-                    Toast.makeText(
-                        this@MainActivity,
-                        motivo ?: "Calibrando: sonará un ruido suave y el volumen irá bajando. Toca otra vez para cancelar.",
-                        Toast.LENGTH_LONG,
-                    ).show()
+                vivo.error?.let { Text("❌ $it", color = MaterialTheme.colorScheme.error) }
+                if (vivo.corriendo) {
+                    val medido = vivo.medidoDb ?: -96.0
+                    LinearProgressIndicator(
+                        progress = { ((medido + 96) / 96).toFloat().coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text("Medido: ${db(vivo.medidoDb)}FS · paso ${vivo.paso} · ${vivo.salida}")
+                    Text("Nivel que oyes: ${db(vivo.salidaDb)} · objetivo ${db(ajustes?.objetivoDb)}", fontWeight = FontWeight.Bold)
+                    Text(
+                        if (vivo.midiendo) "✅ Medición activa (sesión global)" else "⚠ Con música, el medidor no recibe señal",
+                        color = if (vivo.midiendo) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                    )
+                    Text("Ahora: ${vivo.motivo}", style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(onClick = {
+                        ctx.startService(NiveladorService.intent(ctx, if (vivo.pausado) NiveladorService.REANUDAR else NiveladorService.PAUSAR))
+                    }) { Text(if (vivo.pausado) "B → A: volver a nivelar" else "A → B: escuchar sin nivelar") }
                 }
             }
-        })
-        col.addView(Button(this).apply {
-            text = "Probar control de volumen"
-            setOnClickListener { probarControlDeVolumen() }
-        })
-        col.addView(Button(this).apply {
-            text = "Copiar diagnóstico"
-            setOnClickListener {
-                val cb = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-                cb.setPrimaryClip(ClipData.newPlainText("diagnóstico nivelador", diagnostico()))
-                Toast.makeText(this@MainActivity, "Copiado", Toast.LENGTH_SHORT).show()
-            }
-        })
-        col.addView(Button(this).apply {
-            text = "Compartir diagnóstico (Telegram…)"
-            setOnClickListener {
-                val i = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_TEXT, diagnostico())
-                }
-                startActivity(Intent.createChooser(i, "Compartir diagnóstico"))
-            }
-        })
-        vDiag = TextView(this).apply {
-            textSize = 11f
-            typeface = Typeface.MONOSPACE
-            setTextIsSelectable(true)
-            setPadding(0, pad, 0, 0)
         }
-        col.addView(vDiag)
-        setContentView(ScrollView(this).apply { addView(col) })
+
+        val a = ajustes
+        if (a != null) {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    var objetivo by remember(a.objetivoDb) { mutableFloatStateOf(a.objetivoDb.toFloat()) }
+                    Text(String.format(Locale.ROOT, "Nivel objetivo: %.0f dB", objetivo))
+                    Slider(objetivo, { objetivo = it }, valueRange = -70f..-15f,
+                        onValueChangeFinished = { alcance.launch { RepoAjustes.objetivo(ctx, objetivo.toDouble()) } })
+                    Text("También se fija solo: cuando cambias el volumen con los botones, ese nivel pasa a ser el objetivo.",
+                        style = MaterialTheme.typography.bodySmall)
+
+                    var intensidad by remember(a.intensidad) { mutableFloatStateOf(a.intensidad.toFloat()) }
+                    Spacer(Modifier.padding(4.dp))
+                    Text("Intensidad: ${intensidad.toInt()} de 5 " + if (intensidad < 2.5f) "(suave)" else if (intensidad > 3.5f) "(fuerte)" else "")
+                    Slider(intensidad, { intensidad = it }, valueRange = 1f..5f, steps = 3,
+                        onValueChangeFinished = { alcance.launch { RepoAjustes.intensidad(ctx, intensidad.toInt()) } })
+
+                    var maximo by remember(a.pasoMax) { mutableFloatStateOf(a.pasoMax.toFloat()) }
+                    Spacer(Modifier.padding(4.dp))
+                    Text("Volumen máximo de seguridad: paso ${maximo.toInt()} de 15")
+                    Slider(maximo, { maximo = it }, valueRange = 1f..15f, steps = 13,
+                        onValueChangeFinished = { alcance.launch { RepoAjustes.pasoMax(ctx, maximo.toInt()) } })
+                    Text("La app nunca sube por encima de este paso (tú sí puedes, con los botones).",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+
+        Button(onClick = abrirAyuda, modifier = Modifier.fillMaxWidth()) { Text("Ayuda: que MIUI no la cierre") }
+        OutlinedButton(onClick = { ctx.startActivity(Intent(ctx, DiagnosticoActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) {
+            Text("Diagnóstico y calibración")
+        }
+    }
+}
+
+@SuppressLint("BatteryLife") // pedir quedar fuera de la optimización es justo lo que pide el manifiesto
+@Composable
+private fun Ayuda(volver: () -> Unit) {
+    val ctx = LocalContext.current
+    val pm = ctx.getSystemService(PowerManager::class.java)
+    var exenta by remember { mutableStateOf(pm.isIgnoringBatteryOptimizations(ctx.packageName)) }
+    fun abrir(i: Intent): Boolean = try { ctx.startActivity(i); true } catch (_: ActivityNotFoundException) { false } catch (_: SecurityException) { false }
+    val detalles = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))
+
+    Column(
+        Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Que MIUI no cierre el nivelador", style = MaterialTheme.typography.headlineSmall)
+        Text("MIUI/HyperOS cierra las apps en segundo plano aunque tengan notificación. Haz estos tres pasos una vez:")
+
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("1. Optimización de batería", fontWeight = FontWeight.Bold)
+                Text(if (exenta) "✅ Ya está fuera de la optimización." else "Toca el botón y acepta «Permitir».")
+                if (!exenta) Button(onClick = {
+                    abrir(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}")))
+                }) { Text("Quitar optimización de batería") }
+            }
+        }
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("2. Ahorro de batería: «Sin restricciones»", fontWeight = FontWeight.Bold)
+                Text("En la pantalla de la app: Ahorro de batería → Sin restricciones.")
+                Button(onClick = { abrir(detalles) }) { Text("Abrir ajustes de la app") }
+            }
+        }
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("3. Inicio automático", fontWeight = FontWeight.Bold)
+                Text("Actívalo para «Nivelador». Si el botón no abre esa pantalla: Seguridad → Permisos → Inicio automático.")
+                Button(onClick = {
+                    val miui = Intent().setComponent(
+                        ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity")
+                    )
+                    if (!abrir(miui)) abrir(detalles)
+                }) { Text("Abrir inicio automático") }
+            }
+        }
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("4. Candado en Recientes (opcional)", fontWeight = FontWeight.Bold)
+                Text("Abre Recientes, mantén pulsada la tarjeta del Nivelador y toca el candado.")
+            }
+        }
+        Text("Para encenderlo sin abrir la app: baja la barra de ajustes rápidos, toca el lápiz y arrastra el atajo «Nivelador».",
+            style = MaterialTheme.typography.bodySmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { exenta = pm.isIgnoringBatteryOptimizations(ctx.packageName) }) { Text("Volver a comprobar") }
+            Button(onClick = volver) { Text("Listo") }
+        }
     }
 }

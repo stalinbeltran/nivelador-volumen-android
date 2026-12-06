@@ -1,20 +1,36 @@
-# Nivelador de volumen (Android) — hoy: la PRUEBA
+# Nivelador de volumen (Android)
 
 App para mantener un nivel de escucha constante en todo el teléfono (Xiaomi Redmi 12,
-MIUI/HyperOS, Android 13+), sin root. **Lo que hay hoy no es el nivelador**: es una
-APK de prueba que contesta, en el teléfono real, las preguntas de las que depende todo
-lo demás:
+MIUI/HyperOS, Android 13+), sin root: baja el volumen cuando lo que suena va muy fuerte y
+lo sube cuando va muy bajo.
 
-1. ¿El `Visualizer` sobre la **sesión 0** (la mezcla global) ve el audio, o da ceros?
-2. ¿Lo sigue viendo con la app en **segundo plano**? (el nivelador vivirá ahí)
-3. ¿Mide la señal **antes o después** del volumen del sistema? (tabla nivel × paso)
-4. ¿Cuántos **pasos** tiene el volumen de música y cuántos **dB** es cada uno?
-5. ¿La app puede **mover** el volumen del sistema?
-6. *(v0.1.2)* La 3 con señal **constante**: la app reproduce su propio ruido a −24 dBFS
-   y baja ella misma el volumen paso a paso (nunca por encima del actual, y lo restaura).
+## Cómo funciona (v0.2)
 
-Si la 1 sale en ceros, el plan sin «sesiones de audio» no funciona en este equipo y
-habría que pasar a AudioPlaybackCapture (hoy fuera de alcance).
+Mide la mezcla de TODO lo que suena con el `Visualizer` de la sesión 0 y mueve el volumen
+de música del sistema. **Sin sesiones de audio** (decisión del 2026-12-06): funciona igual
+con Spotify, YouTube o cualquier app, a cambio de ajustar por pasos (~3 dB arriba).
+
+Lo que lo hace posible está **medido** en el Redmi 12 ([`diagnosticos/`](diagnosticos/)):
+
+- el medidor ve el audio, también con la app en segundo plano (v0.1.1);
+- mide la señal **después** del volumen del sistema, con pendiente 0,96 y R² 1,00 contra
+  `getStreamVolumeDb` (calibración v0.1.2). Así que el nivel de la **música en sí** sale
+  restando el volumen, y el paso que hace falta se calcula en vez de tantearse.
+
+Las reglas del control (`Control.kt`), probadas en la JVM contra un teléfono simulado con
+esa curva medida (`ControlTest`, `./gradlew testDebugUnitTest`):
+
+| | |
+|---|---|
+| Baja rápido | un salto de +10 dB se corrige en < 1 s |
+| Sube despacio | un pasaje 10 dB más bajo se sube en 2–4 s, de paso en paso |
+| Sin bombeo | zona muerta: fluctuaciones de ±4 dB no mueven nada |
+| Puerta de ruido | en silencio, sin música o cerca del suelo del medidor no sube |
+| Máximo de seguridad | nunca pone un paso por encima del elegido (tú sí puedes) |
+| Tus botones mandan | si cambias el volumen a mano, ese nivel pasa a ser el objetivo |
+
+⚠ Esto prueba la lógica. Cómo **suena** y si el servicio sobrevive 30 min con la pantalla
+apagada sólo se comprueba en el teléfono.
 
 ## Instalar en el teléfono
 
@@ -28,7 +44,24 @@ habría que pasar a AudioPlaybackCapture (hoy fuera de alcance).
 Las versiones siguientes se instalan **encima** sin desinstalar, porque todas se firman
 con la misma clave (ver «Firma»).
 
-## Usar la prueba (≈ 3 min)
+## Usarla
+
+1. Ábrela y acepta **micrófono** (el medidor lo exige; no graba tu voz) y **notificaciones**.
+2. **«Ayuda: que MIUI no la cierre»**: los tres pasos de batería e inicio automático. Una vez.
+3. Enciende **Activo**. Sale una notificación fija con el nivel, **Pausar** y **Salir**.
+4. Pon música y fija el nivel que te guste **con los botones de volumen**: ése es el objetivo.
+5. Opcional: el atajo **«Nivelador»** en los ajustes rápidos (lápiz → arrastrarlo).
+
+**No arranca solo al encender el teléfono**: en Android 15 un servicio de este tipo no
+puede (decisión del 2026-12-06). Se enciende desde la app o el atajo.
+
+**Con auriculares bluetooth, calibra una vez** (Diagnóstico y calibración → Calibrar, con
+los auriculares puestos): algunos aplican el volumen en el propio auricular y entonces el
+medidor no lo ve. La calibración lo mide y el nivelador lo usa para esa salida.
+
+## La pantalla de diagnóstico (lo que era la prueba)
+
+Desde «Diagnóstico y calibración»:
 
 1. Pon música en Spotify (o YouTube) y vuelve a la app ~10 s.
 2. Sal a la pantalla de inicio ~30 s **con la música sonando** y vuelve.
@@ -72,8 +105,13 @@ de depuración de esa máquina, y después la de GitHub no se instalaría encima
 Requisitos: JDK 17 y el SDK de Android (`platforms;android-36`) con `sdk.dir` en
 `local.properties`.
 
-## Limitaciones conocidas (de la app completa, ver el manifiesto)
+## Limitaciones conocidas
 
-- Sin sesiones de audio (decidido el 2026-12-06), el ajuste fino se pierde: sólo quedan
-  los pasos de volumen del sistema. Cuántos son y cuánto mide cada uno lo dice la prueba.
-- En algunos equipos el `Visualizer` de la sesión 0 da ceros: es justo lo que la prueba mide.
+- Sin sesiones de audio, el ajuste es por pasos del sistema (~3 dB entre 10 y 15, más
+  gruesos abajo). Con el volumen muy bajo (pasos 1–3) la música queda cerca del suelo
+  del medidor y el nivelador se queda quieto.
+- Sin arranque automático al encender (Android 15).
+- En otros equipos el `Visualizer` de la sesión 0 puede dar ceros: la app lo avisa
+  («el medidor no recibe señal»).
+- Sin probar todavía en el teléfono: los 30 min con la pantalla apagada y el sonido real
+  del control (bombeo audible o no).

@@ -45,6 +45,19 @@ class Calibracion(private val audio: AudioManager, private val prefs: SharedPref
         private const val CLAVE = "calibracion_paso_original"
         private const val PUNTOS_MIN = 4
         private const val RANGO_MIN_DB = 6.0
+        private const val R2_MIN = 0.9
+
+        /** f de una salida, si se calibró: lo que usa el nivelador para compensar. */
+        fun fGuardado(prefs: SharedPreferences, tipo: Int): Double? =
+            if (prefs.contains("f_$tipo")) prefs.getFloat("f_$tipo", 1f).toDouble() else null
+
+        fun nombreSalida(tipo: Int) = when (tipo) {
+            AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "altavoz"
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET -> "auricular cable"
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "bluetooth"
+            AudioDeviceInfo.TYPE_USB_HEADSET -> "auricular USB"
+            else -> "tipo $tipo"
+        }
     }
 
     private class Punto(val paso: Int) {
@@ -208,13 +221,7 @@ class Calibracion(private val audio: AudioManager, private val prefs: SharedPref
     }
     private var dispositivoSupuesto = false
 
-    private fun nombreDispositivo(tipo: Int) = when (tipo) {
-        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "altavoz"
-        AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET -> "auricular cable"
-        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "bluetooth"
-        AudioDeviceInfo.TYPE_USB_HEADSET -> "auricular USB"
-        else -> "tipo $tipo"
-    }
+    private fun nombreDispositivo(tipo: Int) = nombreSalida(tipo)
 
     private fun volDb(paso: Int): Double = try {
         audio.getStreamVolumeDb(S, paso, dispositivo).toDouble()
@@ -263,6 +270,17 @@ class Calibracion(private val audio: AudioManager, private val prefs: SharedPref
         sb.append("  ").append(veredicto(xyRms, "RMS (getMeasurementPeakRms)")).append('\n')
         sb.append("  ").append(veredicto(xyOnda, "forma de onda")).append('\n')
         sb.append("  (los pasos con lectura ≤ -90 dBFS no entran en la recta: están en el suelo del medidor)\n")
+        // Si la medida es clara, el nivelador la usa para esta salida (f = pendiente).
+        if (xyRms.size >= PUNTOS_MIN && xyRms.maxOf { it.first } - xyRms.minOf { it.first } >= RANGO_MIN_DB) {
+            val (b, r2) = recta(xyRms)
+            if (r2 >= R2_MIN && !dispositivoSupuesto) {
+                val f = b.coerceIn(0.0, 1.0)
+                prefs.edit().putFloat("f_$dispositivo", f.toFloat()).apply()
+                sb.append(String.format(Locale.ROOT, "  ✅ guardado para el nivelador: f = %.2f en %s\n", f, nombreDispositivo(dispositivo)))
+            } else {
+                sb.append("  ⚠ NO guardado para el nivelador: medida poco clara (R² < $R2_MIN) o salida supuesta\n")
+            }
+        }
         resultado = sb.toString().trimEnd()
     }
 }

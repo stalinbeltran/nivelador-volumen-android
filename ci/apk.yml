@@ -63,8 +63,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp app/build/outputs/apk/release/app-release.apk nivelador.apk
-          # Mismo número que el versionCode de app/build.gradle.kts (100 + corrida).
-          TAG="v0.1.$((100 + ${{ github.run_number }}))"
+          # El tag es v<versionName>, leído de la APK: una sola fuente de verdad.
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          TAG="v$("$BT/aapt2" dump badging nivelador.apk | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -1)"
+          [ "$TAG" != "v" ] || { echo "::error::no pude leer versionName de la APK"; exit 1; }
           gh release create "$TAG" nivelador.apk \
             --title "$TAG" \
             --notes "Compilada de ${{ github.sha }}. Firma: $(cat firma.sha256)"
