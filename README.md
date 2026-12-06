@@ -39,6 +39,13 @@ de ESTE teléfono que no se puede medir desde ningún otro sitio.
 
 ## Firma
 
+⚠ **Estado al 2026-12-06: el CI todavía NO está activo.** El token con el que trabaja
+Claude no tiene los permisos *Workflows* ni *Secrets*, así que el workflow espera en
+[`ci/apk.yml`](ci/apk.yml) (fuera de `.github/workflows/` para poder empujarlo) y la
+única Release, **v0.1.1**, se compiló a mano en el dev con **la misma clave fija**
+(huella comprobada contra `firma.sha256`). Al dar esos permisos: mover `ci/apk.yml` a
+`.github/workflows/` y cargar los dos secretos.
+
 Todas las APK que van al teléfono las compila GitHub Actions
 ([`.github/workflows/apk.yml`](.github/workflows/apk.yml)) con una **clave fija** que
 vive como secreto de Actions (`NIV_KEYSTORE_B64`, `NIV_KEYSTORE_PASSWORD`). El CI
