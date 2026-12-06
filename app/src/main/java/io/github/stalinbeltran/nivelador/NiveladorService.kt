@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.audiofx.Visualizer
@@ -86,6 +87,15 @@ class NiveladorService : Service() {
     private var ceroDesdeMs: Long? = null
     private var ultimaNotifMs = 0L
     private var textoNotif = ""
+    private var pasoVisto = -1
+    private var forzarSalida = false
+
+    // Al conectar o quitar auriculares, Android cambia el paso de volumen: hay que saber
+    // que cambió la salida ANTES de que Control lo tome por un cambio a mano.
+    private val salidas = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(d: Array<out AudioDeviceInfo>?) { forzarSalida = true }
+        override fun onAudioDevicesRemoved(d: Array<out AudioDeviceInfo>?) { forzarSalida = true }
+    }
 
     private val control = Control(
         dbDePaso = { p -> tabla.getOrElse(p) { -96.0 } },
@@ -107,8 +117,8 @@ class NiveladorService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             SALIR -> { detener(); return START_NOT_STICKY }
-            PAUSAR -> { pausado = true; control.reiniciar() }
-            REANUDAR -> { pausado = false; control.reiniciar() }
+            PAUSAR -> { pausado = true; control.reiniciar(); forzarSalida = true }
+            REANUDAR -> { pausado = false; control.reiniciar(); forzarSalida = true }
         }
         if (!enMarcha) {
             try {
@@ -125,6 +135,7 @@ class NiveladorService : Service() {
             }
             if (!arrancarMedidor()) { stopSelf(); return START_NOT_STICKY }
             enMarcha = true
+            audio.registerAudioDeviceCallback(salidas, reloj)
             alcance.launch {
                 RepoAjustes.flujo(applicationContext).collect { a ->
                     control.objetivo = a.objetivoDb
@@ -139,20 +150,26 @@ class NiveladorService : Service() {
         return START_STICKY
     }
 
-    private fun arrancarMedidor(): Boolean = try {
-        val v = Visualizer(0)
-        v.enabled = false
-        v.captureSize = Visualizer.getCaptureSizeRange()[1]
-        v.measurementMode = Visualizer.MEASUREMENT_MODE_PEAK_RMS
-        v.enabled = true
-        visualizer = v
-        true
-    } catch (e: Throwable) {
-        Log.e(TAG, "Visualizer(0) falló", e)
-        Estado.vivo.update {
-            it.copy(corriendo = false, error = "no pude crear el medidor (¿permiso de micrófono?): ${e.message}")
+    private fun arrancarMedidor(): Boolean {
+        var v: Visualizer? = null
+        return try {
+            v = Visualizer(0)
+            v.enabled = false
+            v.captureSize = Visualizer.getCaptureSizeRange()[1]
+            v.measurementMode = Visualizer.MEASUREMENT_MODE_PEAK_RMS
+            v.enabled = true
+            visualizer = v
+            true
+        } catch (e: Throwable) {
+            // Si falló a medio configurar, el Visualizer ya existe: se libera aquí o queda
+            // huérfano sobre la sesión 0 hasta que lo recoja el GC.
+            try { v?.release() } catch (_: Throwable) {}
+            Log.e(TAG, "Visualizer(0) falló", e)
+            Estado.vivo.update {
+                it.copy(corriendo = false, error = "no pude crear el medidor (¿permiso de micrófono?): ${e.message}")
+            }
+            false
         }
-        false
     }
 
     private val tic = object : Runnable {
@@ -163,8 +180,8 @@ class NiveladorService : Service() {
     }
 
     @SuppressLint("WrongConstant") // tipoCurva sólo toma valores de CON_CURVA
-    private fun revisarSalida(ahora: Long) {
-        if (ahora - ultimaSalidaMs < 2000 && tabla.isNotEmpty()) return
+    private fun revisarSalida(ahora: Long, forzar: Boolean = false) {
+        if (!forzar && ahora - ultimaSalidaMs < 2000 && tabla.isNotEmpty()) return
         ultimaSalidaMs = ahora
         var tipo = AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
         if (Build.VERSION.SDK_INT >= 33) {
@@ -200,9 +217,12 @@ class NiveladorService : Service() {
     private fun medir() {
         val v = visualizer ?: return
         val ahora = SystemClock.uptimeMillis()
-        revisarSalida(ahora)
-        val musica = audio.isMusicActive
         val paso = audio.getStreamVolume(S)
+        // Un paso que cambia puede ser una salida nueva: se mira antes de decidir nada.
+        revisarSalida(ahora, forzar = forzarSalida || (pasoVisto >= 0 && paso != pasoVisto))
+        forzarSalida = false
+        pasoVisto = paso
+        val musica = audio.isMusicActive
         val medido = if (v.getMeasurementPeakRms(medida) == Visualizer.SUCCESS) medida.mRms / 100.0 else -96.0
 
         // ¿Mide de verdad? Con música sonando, un cero sostenido es que no.
@@ -215,10 +235,23 @@ class NiveladorService : Service() {
         if (!pausado) {
             val d = control.paso(ahora, medido, musica, paso)
             motivo = d.motivo; contenido = d.contenidoDb; salida = d.salidaDb
-            d.paso?.let {
-                try { audio.setStreamVolume(S, it, 0) } catch (e: Throwable) {
+            d.paso?.let { pedido ->
+                try {
+                    audio.setStreamVolume(S, pedido, 0)
+                    pasoVisto = pedido
+                } catch (e: Throwable) {
                     motivo = "el sistema no dejó cambiar el volumen: ${e.message}"
                 }
+                // ¿Se aplicó? (el aviso de volumen seguro con auriculares puede impedirlo).
+                // Si no, Control no debe tomarlo después por un cambio a mano.
+                reloj.postDelayed({
+                    val real = audio.getStreamVolume(S)
+                    if (enMarcha && real != pedido) {
+                        control.noAplicado(real)
+                        pasoVisto = real
+                        Log.w(TAG, "pedí el paso $pedido y quedó $real")
+                    }
+                }, 400)
             }
         }
         Estado.vivo.update {
@@ -237,6 +270,7 @@ class NiveladorService : Service() {
         val e = Estado.vivo.value
         val texto = when {
             pausado -> "En pausa · paso ${e.paso}"
+            control.ciego -> "⚠ No ve el volumen en esta salida: calibra (Diagnóstico)"
             !e.midiendo -> "⚠ el medidor no recibe señal · paso ${e.paso}"
             e.salidaDb != null -> String.format(Locale.ROOT, "Nivel %.0f dB · objetivo %.0f · paso %d", e.salidaDb, control.objetivo, e.paso)
             else -> "Esperando música · paso ${e.paso}"
@@ -266,6 +300,7 @@ class NiveladorService : Service() {
 
     private fun detener() {
         enMarcha = false
+        try { audio.unregisterAudioDeviceCallback(salidas) } catch (_: Throwable) {}
         reloj.removeCallbacksAndMessages(null)
         try { visualizer?.release() } catch (_: Throwable) {}
         visualizer = null
@@ -276,6 +311,7 @@ class NiveladorService : Service() {
 
     override fun onDestroy() {
         enMarcha = false
+        try { audio.unregisterAudioDeviceCallback(salidas) } catch (_: Throwable) {}
         reloj.removeCallbacksAndMessages(null)
         try { visualizer?.release() } catch (_: Throwable) {}
         alcance.cancel()

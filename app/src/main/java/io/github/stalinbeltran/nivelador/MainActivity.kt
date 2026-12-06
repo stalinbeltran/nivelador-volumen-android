@@ -59,6 +59,19 @@ import java.util.Locale
 
 class MainActivity : ComponentActivity() {
 
+    // singleTop: si la app ya estaba arriba, el atajo llega por aquí y no por onCreate.
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        consumirArrancar(intent)
+    }
+
+    private fun consumirArrancar(i: Intent?) {
+        if (i?.getBooleanExtra(EXTRA_ARRANCAR, false) == true) {
+            i.removeExtra(EXTRA_ARRANCAR)
+            arrancarConPermiso(this)
+        }
+    }
+
     companion object {
         /** El atajo abre la app con esto cuando Android no le deja arrancar el servicio él solo. */
         const val EXTRA_ARRANCAR = "arrancar"
@@ -66,7 +79,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (intent?.getBooleanExtra(EXTRA_ARRANCAR, false) == true) arrancarConPermiso(this)
+        // Sólo la primera vez: al girar la pantalla el intent conserva el extra, y
+        // volvería a encender lo que el usuario acaba de apagar.
+        if (savedInstanceState == null) consumirArrancar(intent)
         setContent {
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
                 Surface(Modifier.fillMaxSize()) { Pantalla() }
@@ -104,7 +119,10 @@ private fun Principal(abrirAyuda: () -> Unit) {
     val ctx = LocalContext.current
     val alcance = rememberCoroutineScope()
     val vivo by Estado.flujo.collectAsState()
-    val ajustes by RepoAjustes.flujo(ctx).collectAsState(initial = null)
+    // remember: sin él se creaba un Flow nuevo en cada recomposición (~7 por segundo,
+    // porque `vivo` cambia cada 150 ms) y la lectura de DataStore se reiniciaba sin parar.
+    val flujoAjustes = remember(ctx) { RepoAjustes.flujo(ctx) }
+    val ajustes by flujoAjustes.collectAsState(initial = null)
 
     val permisos = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
         if (r[Manifest.permission.RECORD_AUDIO] == false)
@@ -160,7 +178,7 @@ private fun Principal(abrirAyuda: () -> Unit) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     var objetivo by remember(a.objetivoDb) { mutableFloatStateOf(a.objetivoDb.toFloat()) }
                     Text(String.format(Locale.ROOT, "Nivel objetivo: %.0f dB", objetivo))
-                    Slider(objetivo, { objetivo = it }, valueRange = -70f..-15f,
+                    Slider(objetivo, { objetivo = it }, valueRange = Control.OBJETIVO_MIN.toFloat()..Control.OBJETIVO_MAX.toFloat(),
                         onValueChangeFinished = { alcance.launch { RepoAjustes.objetivo(ctx, objetivo.toDouble()) } })
                     Text("También se fija solo: cuando cambias el volumen con los botones, ese nivel pasa a ser el objetivo.",
                         style = MaterialTheme.typography.bodySmall)

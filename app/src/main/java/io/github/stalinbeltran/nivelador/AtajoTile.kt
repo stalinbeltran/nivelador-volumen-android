@@ -1,7 +1,11 @@
 package io.github.stalinbeltran.nivelador
 
 import android.annotation.SuppressLint
+import android.Manifest
 import android.app.PendingIntent
+import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
 import android.content.Intent
 import android.os.Build
 import android.service.quicksettings.Tile
@@ -19,9 +23,12 @@ class AtajoTile : TileService() {
         super.onClick()
         if (Estado.flujo.value.corriendo) {
             startService(NiveladorService.intent(this, NiveladorService.SALIR))
-        } else if (NiveladorService.arrancar(this) != null) {
-            // Android puede no dejar arrancar un servicio en primer plano desde aquí:
-            // entonces se abre la app, que sí puede, y lo arranca ella.
+        } else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ||
+            NiveladorService.arrancar(this) != null
+        ) {
+            // Sin micrófono el servicio no puede medir: la app lo pide. Y Android puede no
+            // dejar arrancar un servicio en primer plano desde aquí: entonces se abre la
+            // app, que sí puede, y lo arranca ella.
             val i = Intent(this, MainActivity::class.java)
                 .putExtra(MainActivity.EXTRA_ARRANCAR, true)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -34,12 +41,13 @@ class AtajoTile : TileService() {
                 startActivityAndCollapse(i)
             }
         }
-        pintar(encendiendo = !Estado.flujo.value.corriendo)
+        // El servicio tarda en arrancar (o falla): se pinta lo que haya de verdad en 1 s.
+        Handler(Looper.getMainLooper()).postDelayed({ pintar() }, 1000)
     }
 
-    private fun pintar(encendiendo: Boolean = false) {
+    private fun pintar() {
         val t = qsTile ?: return
-        val on = encendiendo || Estado.flujo.value.corriendo
+        val on = Estado.flujo.value.corriendo
         t.state = if (on) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         if (Build.VERSION.SDK_INT >= 29) t.subtitle = if (on) "Activo" else "Apagado"
         t.updateTile()

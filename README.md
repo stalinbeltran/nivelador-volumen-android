@@ -28,6 +28,8 @@ esa curva medida (`ControlTest`, `./gradlew testDebugUnitTest`):
 | Puerta de ruido | en silencio, sin música o cerca del suelo del medidor no sube |
 | Máximo de seguridad | nunca pone un paso por encima del elegido (tú sí puedes) |
 | Tus botones mandan | si cambias el volumen a mano, ese nivel pasa a ser el objetivo |
+| Se comprueba solo | si tras bajar el volumen lo medido no baja (salida que el medidor no ve, p. ej. bluetooth sin calibrar), a la segunda vez **vuelve al paso de antes y para**, y lo avisa |
+| Volumen seguro | si el sistema no aplica un cambio (aviso de volumen con auriculares), no lo toma por tuyo |
 
 ⚠ Esto prueba la lógica. Cómo **suena** y si el servicio sobrevive 30 min con la pantalla
 apagada sólo se comprueba en el teléfono.

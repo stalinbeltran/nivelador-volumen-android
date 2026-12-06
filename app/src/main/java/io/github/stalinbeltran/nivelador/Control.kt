@@ -24,6 +24,10 @@ import kotlin.math.exp
  *  - Nunca pone un paso por encima de pasoMax ni por debajo de pasoMin.
  *  - Si el volumen cambia y no lo cambió él, es el usuario: ese nivel pasa a ser el
  *    objetivo (onObjetivo avisa para guardarlo).
+ *  - Se comprueba a sí mismo: si tras bajar el volumen lo medido no baja (una salida
+ *    cuyo volumen el medidor no ve, p. ej. bluetooth con volumen absoluto sin
+ *    calibrar), con f=1 seguiría bajando hasta el mínimo. Dos bajadas así seguidas
+ *    → se declara CIEGO, devuelve el paso de antes y no toca nada más hasta reiniciar.
  */
 class Control(
     /** dB del sistema para cada paso, en la salida actual (getStreamVolumeDb). */
@@ -44,8 +48,25 @@ class Control(
         // espera y el intervalo, no este filtro.
         private const val TAU_BAJADA_S = 0.6
         private const val ASENTAR_MS = 350L   // tras un cambio de volumen, la medida aún es la vieja
-        private const val PROPIO_MS = 600L    // un cambio que no se refleja en este tiempo, no fue mío
+        // Un cambio que no se refleja en este tiempo, no fue mío. Mayor que la
+        // comprobación del servicio (400 ms), que avisa con noAplicado si no se aplicó.
+        private const val PROPIO_MS = 900L
+        const val OBJETIVO_MIN = -80.0
+        const val OBJETIVO_MAX = -10.0
+        private const val MAX_SALTO_DB = 12.0   // una bajada no quita más que esto de una vez
+        private const val VENTANA_MS = 700L     // tras asentar, lo que se promedia para comprobar
+        private const val SOSPECHAS_CIEGO = 2
     }
+
+    private class Comprobacion(val antes: Double, val esperado: Double, val desdeMs: Long, val pasoPrevio: Int) {
+        var suma = 0.0; var n = 0
+    }
+    private var crudo: Double? = null           // lo medido, suavizado, sin compensar
+    private var comprobando: Comprobacion? = null
+    private var sospechas = 0
+    private var pasoAntesDeSospechar: Int? = null
+    var ciego = false
+        private set
 
     data class Decision(val paso: Int?, val contenidoDb: Double?, val salidaDb: Double?, val motivo: String)
 
@@ -67,6 +88,13 @@ class Control(
     /** Olvida el estado (al pausar o reanudar): no se mezclan niveles viejos. */
     fun reiniciar() {
         nivel = null; ultimoMs = -1L; pasoPuesto = null; bajoDesdeMs = null
+        crudo = null; comprobando = null; sospechas = 0; pasoAntesDeSospechar = null; ciego = false
+    }
+
+    /** El servicio pidió un paso y el sistema dejó otro (p. ej. el aviso de volumen seguro). */
+    fun noAplicado(pasoReal: Int) {
+        pasoPuesto = pasoReal
+        comprobando = null
     }
 
     /** Una medida. Devuelve el paso a poner, o null si no hay que tocar nada. */
@@ -84,7 +112,7 @@ class Control(
             cambioPropioMs = ahoraMs // la medida tarda en reflejar el cambio: también hay que asentar
             val n = nivel
             if (n != null) {
-                objetivo = (n + f * dbDePaso(pasoActual)).coerceIn(-90.0, 0.0)
+                objetivo = (n + f * dbDePaso(pasoActual)).coerceIn(OBJETIVO_MIN, OBJETIVO_MAX)
                 onObjetivo(objetivo)
                 return Decision(null, n, objetivo, "cambio a mano → nuevo objetivo")
             }
@@ -95,6 +123,35 @@ class Control(
         if (!musica) { bajoDesdeMs = null; return Decision(null, nivel, salidaCon(pasoActual), "sin música") }
         if (medidoDb <= PISO_DB) { bajoDesdeMs = null; return Decision(null, nivel, salidaCon(pasoActual), "silencio") }
         if (ahoraMs - cambioPropioMs < ASENTAR_MS) return Decision(null, nivel, salidaCon(pasoActual), "asentando")
+
+        if (ciego) return Decision(null, nivel, null, "⚠ el medidor no ve el volumen en esta salida: calibra (Diagnóstico)")
+
+        // 2b. ¿El último cambio propio se vio en la medida?
+        val cr0 = crudo
+        crudo = if (cr0 == null) medidoDb else cr0 + (medidoDb - cr0) * (1 - exp(-dt / 0.5))
+        comprobando?.let { k ->
+            val t = ahoraMs - k.desdeMs
+            if (t < ASENTAR_MS + VENTANA_MS) { k.suma += medidoDb; k.n++ }
+            else {
+                comprobando = null
+                if (k.n >= 3) {
+                    val visto = k.suma / k.n - k.antes
+                    if (kotlin.math.abs(visto) < 0.3 * kotlin.math.abs(k.esperado)) {
+                        if (sospechas == 0) pasoAntesDeSospechar = k.pasoPrevio
+                        sospechas++
+                    } else { sospechas = 0; pasoAntesDeSospechar = null }
+                    if (sospechas >= SOSPECHAS_CIEGO) {
+                        ciego = true
+                        val volver = pasoAntesDeSospechar
+                        if (volver != null && volver != pasoActual) {
+                            pasoPuesto = volver; cambioPropioMs = ahoraMs
+                            return Decision(volver, nivel, null, "⚠ el medidor no ve el volumen en esta salida: vuelvo a $volver y paro")
+                        }
+                        return Decision(null, nivel, null, "⚠ el medidor no ve el volumen en esta salida: paro")
+                    }
+                }
+            }
+        }
 
         // 3. Nivel del contenido: sube rápido, baja despacio.
         val c = medidoDb - f * dbDePaso(pasoActual)
@@ -114,11 +171,15 @@ class Control(
         //    el disparo, que sigue usando el filtrado.
         if (error > bandaBaja) {
             bajoDesdeMs = null
+            // Hasta saber si la bajada anterior se vio, no se baja más: si no, cada
+            // bajada pisaría la comprobación de la anterior y nunca se completaría.
+            if (comprobando != null) return Decision(null, n, salida, "fuerte, comprobando la bajada anterior")
             val tamano = maxOf(n, c)
             var p = pasoActual - 1
-            while (p > pasoMin && tamano + f * dbDePaso(p) > objetivo + bandaBaja / 2) p--
+            while (p > pasoMin && tamano + f * dbDePaso(p) > objetivo + bandaBaja / 2 &&
+                dbDePaso(pasoActual) - dbDePaso(p - 1) <= MAX_SALTO_DB) p--
             p = p.coerceIn(pasoMin, pasoMax)
-            if (p < pasoActual) return poner(p, ahoraMs, n, salida, "fuerte → baja")
+            if (p < pasoActual) return poner(p, pasoActual, ahoraMs, n, salida, "fuerte → baja", medidoDb)
             return Decision(null, n, salida, "fuerte, pero ya en el mínimo")
         }
 
@@ -130,7 +191,7 @@ class Control(
                 if (p > pasoMax) return Decision(null, n, salida, "bajo, pero en el máximo de seguridad")
                 if (n + f * dbDePaso(p) > objetivo + bandaBaja / 2) return Decision(null, n, salida, "bajo, pero subir se pasaría")
                 subidaMs = ahoraMs
-                return poner(p, ahoraMs, n, salida, "bajo → sube")
+                return poner(p, pasoActual, ahoraMs, n, salida, "bajo → sube", medidoDb)
             }
             return Decision(null, n, salida, "bajo, esperando")
         }
@@ -139,9 +200,16 @@ class Control(
         return Decision(null, n, salida, "en zona")
     }
 
-    private fun poner(p: Int, ahoraMs: Long, n: Double, salida: Double, motivo: String): Decision {
+    private fun poner(p: Int, desde: Int, ahoraMs: Long, n: Double, salida: Double, motivo: String, medidoDb: Double): Decision {
         pasoPuesto = p
         cambioPropioMs = ahoraMs
+        val esperado = f * (dbDePaso(p) - dbDePaso(desde))
+        // "Antes" = lo más alto entre lo suavizado y lo de ahora: una bajada se dispara
+        // porque la música acaba de subir, y lo suavizado va por detrás (con sólo eso,
+        // el altavoz normal se daba por ciego: ControlTest). Sesgado a NO sospechar.
+        val antes = maxOf(crudo ?: medidoDb, medidoDb)
+        // Sólo se comprueban las BAJADAS: son las que, sin verse, acaban en el mínimo.
+        comprobando = if (esperado <= -2.0) Comprobacion(antes, esperado, ahoraMs, desde) else null
         return Decision(p, n, salida, motivo)
     }
 }

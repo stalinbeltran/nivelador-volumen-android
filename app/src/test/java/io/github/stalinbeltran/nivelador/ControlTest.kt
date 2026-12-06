@@ -18,8 +18,9 @@ class ControlTest {
     private val tablaRedmi = doubleArrayOf(-96.0, -60.0, -50.0, -41.0, -38.0, -33.0, -29.5, -25.5,
         -22.5, -19.0, -15.0, -11.6, -9.2, -6.5, -3.0, 0.0)
 
-    /** Teléfono simulado: el paso tarda 200 ms en verse en la medida; tic de 150 ms. */
-    private inner class Telefono(var paso: Int, val control: Control) {
+    /** Teléfono simulado: el paso tarda 200 ms en verse en la medida; tic de 150 ms.
+     *  fReal: cuánto del volumen ve el medidor de verdad (1 altavoz; 0 = no lo ve). */
+    private inner class Telefono(var paso: Int, val control: Control, val fReal: Double = 1.0) {
         var t = 0L
         var cambios = 0
         var maxPaso = paso
@@ -34,7 +35,7 @@ class ControlTest {
             while (t < fin) {
                 if (pendiente != null && t - pasoVisibleDesde >= 200) { pasoVisible = pendiente!!; pendiente = null }
                 val c = contenido(t)
-                val medido = max(-96.0, c + tablaRedmi[pasoVisible])
+                val medido = max(-96.0, c + fReal * tablaRedmi[pasoVisible])
                 val d = control.paso(t, if (musica) medido else -96.0, musica, paso)
                 d.paso?.let {
                     paso = it; cambios++; maxPaso = max(maxPaso, it)
@@ -131,6 +132,50 @@ class ControlTest {
         assertEquals(0, tel.cambios)
         assertEquals(-30.0 + tablaRedmi[12], c.objetivo, 0.5)
         assertEquals(c.objetivo, guardado!!, 1e-9)
+    }
+
+    @Test fun `una salida cuyo volumen el medidor no ve no acaba en el minimo`() {
+        // bluetooth con volumen absoluto, sin calibrar: el control cree f=1 y es 0
+        val c = control(objetivo = -45.0)
+        val tel = Telefono(10, c, fReal = 0.0)
+        tel.correr(30.0) { -30.0 }
+        assertTrue("se declaró ciego", c.ciego)
+        assertEquals("devolvió el volumen de antes", 10, tel.paso)
+        val cambios = tel.cambios
+        tel.correr(20.0) { -30.0 }
+        assertEquals("y ya no toca nada", cambios, tel.cambios)
+    }
+
+    @Test fun `el altavoz normal no se toma por ciego`() {
+        val c = control()
+        val tel = Telefono(10, c)
+        for (i in 0 until 6) {                  // subidas y bajadas de verdad
+            tel.correr(6.0) { -20.0 }
+            tel.correr(6.0) { -35.0 }
+        }
+        assertTrue("se dio por ciego", !c.ciego)
+        assertTrue("sólo ${tel.cambios} cambios", tel.cambios >= 6)
+    }
+
+    @Test fun `si el sistema no aplica la subida no la toma por un cambio a mano`() {
+        var avisos = 0
+        val c = control(onObjetivo = { avisos++ })
+        val tel = Telefono(10, c)
+        tel.correr(3.0) { -30.0 }
+        // el sistema rechaza: el servicio lo detecta a los 400 ms y llama a noAplicado
+        var t = tel.t
+        val fin = t + 8000
+        while (t < fin) {
+            val d = c.paso(t, -40.0 + tablaRedmi[10], true, 10)
+            if (d.paso != null) {
+                val pedido = d.paso
+                t += 400
+                c.noAplicado(10)
+                assertTrue(pedido != 10)
+            } else t += 150
+        }
+        assertEquals("no adoptó un objetivo nuevo", 0, avisos)
+        assertEquals(-45.0, c.objetivo, 1e-9)
     }
 
     @Test fun `sus propios cambios no se toman por cambios a mano`() {
