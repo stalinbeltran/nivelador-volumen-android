@@ -178,20 +178,49 @@ class NiveladorService : Service() {
         return START_STICKY
     }
 
-    private fun arrancarMedidor(): Boolean {
+    /** Un Visualizer(0) listo para medir. Lanza si Android no lo deja. */
+    private fun crearVisualizer(): Visualizer {
         var v: Visualizer? = null
-        return try {
+        try {
             v = Visualizer(0)
             v.enabled = false
             v.captureSize = Visualizer.getCaptureSizeRange()[1]
             v.measurementMode = Visualizer.MEASUREMENT_MODE_PEAK_RMS
             v.enabled = true
-            visualizer = v
-            true
+            return v
         } catch (e: Throwable) {
             // Si falló a medio configurar, el Visualizer ya existe: se libera aquí o queda
             // huérfano sobre la sesión 0 hasta que lo recoja el GC.
             try { v?.release() } catch (_: Throwable) {}
+            throw e
+        }
+    }
+
+    /** Suelta el Visualizer y crea otro: el nuevo es el último, y recupera el control. */
+    private fun recrearMedidor(codigo: Int) {
+        try { visualizer?.release() } catch (_: Throwable) {}
+        visualizer = null
+        val texto = try {
+            visualizer = crearVisualizer()
+            "el medidor fallaba (código $codigo: otra app o pantalla lo tenía): lo recreé y lo recupero"
+        } catch (e: Throwable) {
+            Log.e(TAG, "no pude recrear el Visualizer", e)
+            "el medidor fallaba (código $codigo) y NO pude recrearlo: ${e.message}"
+        }
+        val p = audio.getStreamVolume(S)
+        anotar("MEDIDOR", p, p, null, texto)
+        eventoPendiente = "MEDIDOR"
+        notaMedidor = texto
+    }
+
+    private var notaMedidor = ""
+    private val recuperacion = Recuperacion()
+
+    private fun arrancarMedidor(): Boolean {
+        return try {
+            visualizer = crearVisualizer()
+            true
+        } catch (e: Throwable) {
             Log.e(TAG, "Visualizer(0) falló", e)
             Estado.vivo.update {
                 it.copy(corriendo = false, error = "no pude crear el medidor (¿permiso de micrófono?): ${e.message}")
@@ -279,7 +308,7 @@ class NiveladorService : Service() {
     private var eventoPendiente: String? = null
 
     private fun medir() {
-        val v = visualizer ?: return
+        val v = visualizer // null si no se pudo recrear: se sigue anotando, y se reintenta
         val ahora = SystemClock.uptimeMillis()
         val paso = audio.getStreamVolume(S)
         // Un paso que cambia puede ser una salida nueva: se mira antes de decidir nada.
@@ -288,8 +317,10 @@ class NiveladorService : Service() {
         val pasoPrevio = pasoVisto
         pasoVisto = paso
         val musica = audio.isMusicActive
-        val codigo = try { v.getMeasurementPeakRms(medida) } catch (_: Throwable) { Visualizer.ERROR }
-        val medido = if (codigo == Visualizer.SUCCESS) medida.mRms / 100.0 else -96.0
+        val codigo = if (v == null) Visualizer.ERROR_NO_INIT
+            else try { v.getMeasurementPeakRms(medida) } catch (_: Throwable) { Visualizer.ERROR }
+        val leido = codigo == Visualizer.SUCCESS
+        val medido = if (leido) medida.mRms / 100.0 else -96.0
         val ticMs = if (ultimoTicMs == 0L) PERIODO_MS else ahora - ultimoTicMs
         ultimoTicMs = ahora
         tics++
@@ -300,12 +331,21 @@ class NiveladorService : Service() {
 
         // ¿Mide de verdad? Con música sonando, un cero sostenido es que no.
         if (musica && medido <= -96.0) { if (ceroDesdeMs == null) ceroDesdeMs = ahora } else ceroDesdeMs = null
-        val midiendo = ceroDesdeMs?.let { ahora - it < SIN_MEDIDA_MS } ?: true
+        val midiendo = leido && (ceroDesdeMs?.let { ahora - it < SIN_MEDIDA_MS } ?: true)
+        val diagnostico = Medidor.diagnosticoLoTiene
+        if (leido) notaMedidor = ""
 
         var motivo = "en pausa (A/B: sin nivelar)"
         var contenido: Double? = null
         var salida: Double? = null
-        if (!pausado) {
+        if (!leido) {
+            // Sin medida no hay nada que decidir: un error NO es silencio (hasta v0.4.6 lo
+            // era, y el nivelador se quedaba quieto con aspecto de activo).
+            motivo = if (diagnostico) "⚠ la pantalla Diagnóstico tiene el medidor: ciérrala para nivelar"
+                else "⚠ el medidor falla (código $codigo): no puedo nivelar"
+            if (recuperacion.tic(ahora, false, diagnostico)) recrearMedidor(codigo)
+        } else if (!pausado) {
+            recuperacion.tic(ahora, true, diagnostico)
             val d = control.paso(ahora, medido, musica, paso)
             motivo = d.motivo; contenido = d.contenidoDb; salida = d.salidaDb
             // MANUAL: sin "nivel" (lo de entonces es el objetivo nuevo, que ya va en su
@@ -344,7 +384,7 @@ class NiveladorService : Service() {
                 }, 400)
             }
         }
-        if (!midiendo) motivo = "⚠ con música, el medidor lleva más de ${SIN_MEDIDA_MS / 1000} s sin señal · $motivo"
+        if (leido && !midiendo) motivo = "⚠ con música, el medidor lleva más de ${SIN_MEDIDA_MS / 1000} s sin señal · $motivo"
         val pasoAhora = audio.getStreamVolume(S)
         Traza.viva.anotar(Muestra(System.currentTimeMillis(), medido, contenido, salida, control.objetivo,
             control.bandaBaja, control.bandaAlta, pasoAhora, musica, control.f, Estado.vivo.value.salida,
@@ -360,7 +400,8 @@ class NiveladorService : Service() {
                 intensidad = control.intensidad, pasoMin = control.pasoMin, pasoMax = control.pasoMax,
                 comprobando = control.comprobandoTexto(ahora), ultimaComprobacion = control.ultimaComprobacion,
                 cambiosDeModelo = control.cambiosDeModelo, esperandoSubirMs = bajo?.let { b -> ahora - b },
-                ultimoAjuste = ultimoAjuste,
+                ultimoAjuste = ultimoAjuste, diagnosticoTieneMedidor = diagnostico,
+                recuperacionesMedidor = recuperacion.intentos, notaMedidor = notaMedidor,
             )
         }
         actualizarNotif()
@@ -373,6 +414,7 @@ class NiveladorService : Service() {
         val e = Estado.vivo.value
         val texto = when {
             pausado -> "En pausa · paso ${e.paso}"
+            e.diagnosticoTieneMedidor -> "⚠ Diagnóstico abierto: tiene el medidor y no nivelo. Ciérralo"
             !e.midiendo -> "⚠ el medidor no recibe señal · paso ${e.paso}"
             e.salidaDb != null -> String.format(Locale.ROOT, "Nivel %.0f dB · objetivo %.0f · paso %d · %s%s", e.salidaDb, control.objetivo, e.paso,
                 e.salida, if (control.f < Control.F_VE) " (f=0)" else "")

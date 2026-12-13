@@ -35,6 +35,8 @@ import kotlin.math.sqrt
  *
  *  1. ¿El Visualizer sobre la sesión 0 (la mezcla global) ve el audio, o da ceros?
  *  2. ¿Lo sigue viendo con la app en segundo plano? (el nivelador vive ahí)
+ *     Contestada el 2026-12-06 (sí). Desde v0.4.7 esta pantalla suelta el medidor al
+ *     salir de ella, así que «segundo plano» ya casi no acumula muestras.
  *  3. ¿Mide la señal ANTES o DESPUÉS del volumen del sistema? (tabla por paso)
  *  4. ¿Cuántos pasos tiene el volumen de música y cuántos dB es cada uno?
  *  5. ¿La app puede mover el volumen del sistema?
@@ -96,12 +98,35 @@ class DiagnosticoActivity : Activity() {
         cal = Calibracion(audio, getSharedPreferences("nivelador", MODE_PRIVATE))
         cal.restaurarPendiente()?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
         construirPantalla()
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            arrancarVisualizer()
-        } else {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
         }
         reloj.post(tic)
+    }
+
+    // El medidor lo lee sólo el último que lo pidió (Medidor.kt): mientras esta pantalla
+    // tiene el suyo, el nivelador no mide. Así que se toma al VERLA y se suelta al SALIR
+    // de ella, salvo con una calibración en marcha (se suelta en cuanto acaba). Hasta
+    // v0.4.6 lo soltaba sólo al destruirse: el 2026-12-13 estuvo 3 h en segundo plano
+    // y el nivelador, encendido, no midió nada en todo ese rato.
+    private var detenida = false
+
+    override fun onStart() {
+        super.onStart()
+        detenida = false
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) arrancarVisualizer()
+    }
+
+    override fun onStop() {
+        detenida = true
+        if (!cal.ocupada()) soltarVisualizer()
+        super.onStop()
+    }
+
+    private fun soltarVisualizer() {
+        try { visualizer?.release() } catch (_: Throwable) {}
+        visualizer = null
+        Medidor.diagnosticoLoTiene = false
     }
 
     override fun onRequestPermissionsResult(code: Int, permisos: Array<out String>, res: IntArray) {
@@ -115,7 +140,7 @@ class DiagnosticoActivity : Activity() {
 
     override fun onDestroy() {
         reloj.removeCallbacksAndMessages(null)
-        try { cal.cancelar("se cerró la app") } finally { visualizer?.release() }
+        try { cal.cancelar("se cerró la app") } finally { soltarVisualizer() }
         super.onDestroy()
     }
 
@@ -133,6 +158,7 @@ class DiagnosticoActivity : Activity() {
             onda = ByteArray(v.captureSize)
             v.enabled = true
             visualizer = v
+            Medidor.diagnosticoLoTiene = true
             errorVisualizer = null
         } catch (e: Throwable) {
             errorVisualizer = "no se pudo crear Visualizer(0): ${e.javaClass.simpleName}: ${e.message}"
@@ -147,12 +173,14 @@ class DiagnosticoActivity : Activity() {
     }
 
     private fun medir() {
+        if (detenida && visualizer != null && !cal.ocupada()) soltarVisualizer() // acabó la calibración en segundo plano
         val v = visualizer
         val musica = audio.isMusicActive
         val paso = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
         if (v == null) {
             vNivel.text = "—"
-            vVeredicto.text = "❌ " + (errorVisualizer ?: "Visualizer sin arrancar")
+            vVeredicto.text = if (detenida) "(fuera de esta pantalla no mide: el medidor es del nivelador)"
+                else "❌ " + (errorVisualizer ?: "Visualizer sin arrancar")
             vDiag.text = diagnostico()
             return
         }
@@ -201,7 +229,9 @@ class DiagnosticoActivity : Activity() {
             paso, if (musica) "" else " · (sin música)",
         )
         vBarra.progress = ((rmsDb + 96) * 10).toInt().coerceIn(0, 960)
-        vVeredicto.text = if (cal.activa) cal.estado() + "\n" + veredicto() else veredicto()
+        val aviso = if (Estado.vivo.value.corriendo)
+            "⚠ Mientras esta pantalla está abierta, el NIVELADOR NO MIDE ni ajusta (el medidor lo tiene ella). Sal con «atrás» al terminar.\n" else ""
+        vVeredicto.text = aviso + if (cal.activa) cal.estado() + "\n" + veredicto() else veredicto()
         if (tics++ % 7 == 0) vDiag.text = diagnostico() // ~1 s: el texto entero no cambia más rápido
     }
 
@@ -290,10 +320,11 @@ class DiagnosticoActivity : Activity() {
         sb.append("equipo: ${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE}) · Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})\n")
         sb.append("MIUI: $miui · HyperOS: $hyperos · build: ${Build.VERSION.INCREMENTAL}\n")
         sb.append("permiso micrófono: ${if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) "concedido" else "NO"}\n")
+        sb.append("nivelador: ${if (Estado.vivo.value.corriendo) "EN MARCHA (sin medir mientras esta pantalla esté abierta)" else "parado"}\n")
         sb.append("Visualizer(0): ${if (v != null) "creado · captura ${v.captureSize} · ${v.samplingRate / 1000} Hz · escala AS_PLAYED" else errorVisualizer ?: "—"}\n")
         sb.append("\n-- 1-2. ¿ve el audio? --\n${veredicto()}\n")
         sb.append("primer plano: ${tramoTexto(primerPlano)}\n")
-        sb.append("segundo plano: ${tramoTexto(segundoPlano)}\n")
+        sb.append("segundo plano: ${tramoTexto(segundoPlano)}  (desde v0.4.7 esta pantalla suelta el medidor al salir: aquí casi no hay muestras)\n")
         sb.append("\n-- 3. nivel medido por paso de volumen (sólo con música y > $pisoDb dB) --\n")
         if (porPaso.isEmpty()) sb.append("  (vacío: cambia el volumen con música sonando)\n")
         for ((paso, p) in porPaso) {

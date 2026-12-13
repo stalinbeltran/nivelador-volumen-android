@@ -47,6 +47,10 @@ data class Vivo(
     val cambiosDeModelo: Int = 0,
     val esperandoSubirMs: Long? = null,
     val ultimoAjuste: String = "",           // el último cambio de volumen, con hora
+    // v0.4.7: el medidor sólo lo lee el último que lo pidió (ver Medidor.kt)
+    val diagnosticoTieneMedidor: Boolean = false,
+    val recuperacionesMedidor: Int = 0,      // veces que el servicio recreó su Visualizer
+    val notaMedidor: String = "",            // qué pasó la última vez que falló
 )
 
 object Estado {

@@ -53,13 +53,14 @@ private val HORA = SimpleDateFormat("HH:mm:ss", Locale.ROOT)
 private val DIA = SimpleDateFormat("EEEE d 'de' MMMM", Locale.forLanguageTag("es"))
 
 private fun icono(t: String) = when (t) {
-    "BAJA" -> "↓"; "SUBE" -> "↑"; "MANUAL" -> "✋"; "CIEGO" -> "⚠"; "MODELO" -> "⚙"; "SALIDA" -> "🎧"; "NO_APLICADO" -> "⛔"; else -> "·"
+    "BAJA" -> "↓"; "SUBE" -> "↑"; "MANUAL" -> "✋"; "CIEGO" -> "⚠"; "MODELO" -> "⚙"; "SALIDA" -> "🎧"; "MEDIDOR" -> "🔁"; "NO_APLICADO" -> "⛔"; else -> "·"
 }
 
 private fun nombre(t: String) = when (t) {
     "BAJA" -> "bajó"; "SUBE" -> "subió"; "MANUAL" -> "tú (nuevo objetivo)"
     "CIEGO" -> "no ve el volumen: paró (≤ v0.3)"
-    "MODELO" -> "cambió f (lo que ve el medidor) y siguió"; "SALIDA" -> "cambió la salida de audio"; "NO_APLICADO" -> "el sistema no lo dejó"; else -> t
+    "MODELO" -> "cambió f (lo que ve el medidor) y siguió"; "SALIDA" -> "cambió la salida de audio"
+    "MEDIDOR" -> "perdió el medidor y lo recreó"; "NO_APLICADO" -> "el sistema no lo dejó"; else -> t
 }
 
 private fun inicioDeHoy(): Long = Calendar.getInstance().apply {

@@ -4,6 +4,26 @@ App para mantener un nivel de escucha constante en todo el teléfono (Xiaomi Red
 MIUI/HyperOS, Android 13+), sin root: baja el volumen cuando lo que suena va muy fuerte y
 lo sube cuando va muy bajo.
 
+## v0.4.7 (2026-12-13): la CAUSA del fallo de hoy — el Diagnóstico le quitaba el medidor
+
+**Lo que pasó.** El diagnóstico compartido ese día decía `midiendo desde hace 10870 s`: la
+pantalla «Diagnóstico y calibración» llevaba **3 h abierta en segundo plano** con su
+propio medidor. Y el medidor de la mezcla global **sólo lo lee el último que lo pidió**:
+los demás reciben un error. Así que el nivelador, encendido, no midió nada en esas 3 h, lo
+tomaba por **silencio** y no bajó la música. Los días anteriores esa pantalla no se quedó
+abierta. Mecanismo leído en el código de Android (detalle y referencias en
+[`Medidor.kt`](app/src/main/java/io/github/stalinbeltran/nivelador/Medidor.kt));
+**no reproducido en el teléfono**. Y no era bluetooth: ese diagnóstico sólo veía
+auricular interno, altavoz y telefonía (tipos 1, 2, 18).
+
+**Arreglo**, tres capas:
+
+| | |
+|---|---|
+| El Diagnóstico suelta el medidor al salir de su pantalla | antes, sólo al destruirse. Con una calibración en marcha lo suelta al acabar |
+| Un error del medidor ya NO es silencio | el nivelador dice «⛔ el medidor falla» (y si lo tiene el Diagnóstico, que lo cierres), en la notificación, en «En vivo» y en la traza |
+| El nivelador lo recupera solo | si lleva 1 s fallando y no lo tiene el Diagnóstico (otra app, p. ej. un ecualizador), recrea su medidor —el último lo gana— como mucho cada 10 s, y lo anota (🔁 en el historial). `RecuperacionTest` |
+
 ## v0.4 (2026-12-13): «En vivo», y el nivelador ya no se para solo
 
 **Por qué.** El 2026-12-13 el nivelador estaba activo y no bajó un tramo de música
@@ -37,7 +57,7 @@ de salida**. No se ha comprobado que fuera eso: la pantalla nueva sirve para ver
 | Nunca se para | si el medidor no ve dos bajadas seguidas, pasa a **f = 0**, devuelve lo que bajó a ciegas, **sigue bajando lo fuerte** y lo recuerda para ese dispositivo (gana a la calibración hasta que vuelvas a calibrar; botón «Olvidar el f detectado») |
 | f = 0 → 1 NO se hace solo | se **avisa** en «última comprobación». Hecho por error en un bluetooth, sube el volumen hasta el máximo de seguridad (medido en el simulador: con golpes a ~1 Hz la comprobación se sincroniza con el ritmo y «ve» bajadas que no existen) |
 
-⚠ Verificado en la JVM (23 tests, `./gradlew testDebugUnitTest`) y compilado. **No
+⚠ Verificado en la JVM (23 tests en v0.4; 26 desde v0.4.7, `./gradlew testDebugUnitTest`) y compilado. **No
 probado en el teléfono**: ni la pantalla, ni el bluetooth de verdad.
 
 Límites conocidos, sin arreglar: el objetivo se recorta a −80 dB, así que al pasar a

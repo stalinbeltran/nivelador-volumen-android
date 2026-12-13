@@ -143,6 +143,8 @@ private fun Veredicto(v: Vivo, l: List<Muestra>) {
     val (texto, color) = when {
         !v.corriendo -> "⛔ El nivelador NO está en marcha: no toca nada." to err
         v.pausado -> "⏸ En pausa: no toca el volumen." to err
+        v.diagnosticoTieneMedidor -> "⛔ La pantalla «Diagnóstico» está abierta y tiene el medidor: el nivelador NO mide ni ajusta. Ciérrala (atrás)." to err
+        v.visualizerCodigo != 0 -> "⛔ El medidor falla (código ${v.visualizerCodigo}): no puede nivelar. ${v.notaMedidor}" to err
         !v.midiendo -> "⚠ Suena música pero el medidor no recibe señal: no puede ver lo fuerte." to err
         v.ticMaxMs > 1000 -> "⚠ El sistema está FRENANDO el nivelador: un tic tardó ${v.ticMaxMs} ms (lo normal, 150)." to err
         !v.musicaActiva -> "Android dice que no suena música: no hace nada." to MaterialTheme.colorScheme.onSurface
@@ -277,6 +279,7 @@ private fun GraficaPasos(cols: List<Columna>, desde: Long, fin: Long, tope: Int)
                     val (sim, col) = when (e) {
                         "BAJA" -> "↓" to cBaja; "SUBE" -> "↑" to cSube; "MANUAL" -> "✋" to cTuyo
                         "MODELO" -> "⚙" to cTuyo; "SALIDA" -> "🎧" to cTuyo; "NO_APLICADO" -> "⛔" to cBaja
+                        "MEDIDOR" -> "🔁" to cBaja
                         else -> continue
                     }
                     val st = estilo.copy(color = col, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -327,7 +330,9 @@ private fun DetalleMedida(v: Vivo) {
     val hora = SimpleDateFormat("HH:mm:ss", Locale.ROOT)
     Seccion("Medida", listOf(
         "medido ahora" to "${f1(v.medidoDb)} dBFS (−96 = nada)",
-        "Visualizer" to if (v.visualizerCodigo == 0) "OK" else "ERROR código ${v.visualizerCodigo}",
+        "Visualizer" to (if (v.visualizerCodigo == 0) "OK" else "ERROR código ${v.visualizerCodigo}") +
+            (if (v.diagnosticoTieneMedidor) " · lo tiene la pantalla Diagnóstico" else ""),
+        "veces que recuperó el medidor" to "${v.recuperacionesMedidor}" + if (v.notaMedidor.isNotEmpty()) " · ${v.notaMedidor}" else "",
         "¿suena música? (Android)" to if (v.musicaActiva) "sí" else "no",
         "¿recibe señal?" to if (v.midiendo) "sí" else "NO: con música, lleva > 5 s en cero",
         "tic (cada cuánto mide)" to "${v.ticMs} ms ahora · peor ${v.ticMaxMs} ms en ~10 s (lo normal: 150)",
