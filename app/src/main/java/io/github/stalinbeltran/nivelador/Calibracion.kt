@@ -275,7 +275,11 @@ class Calibracion(private val audio: AudioManager, private val prefs: SharedPref
             val (b, r2) = recta(xyRms)
             if (r2 >= R2_MIN && !dispositivoSupuesto) {
                 val f = b.coerceIn(0.0, 1.0)
-                prefs.edit().putFloat("f_$dispositivo", f.toFloat()).apply()
+                // Lo detectado solo (NiveladorService, "fauto_<tipo>_<producto>") gana a la
+                // calibración; una calibración nueva lo borra para ese tipo, o no se usaría.
+                val e = prefs.edit().putFloat("f_$dispositivo", f.toFloat())
+                prefs.all.keys.filter { it.startsWith("fauto_${dispositivo}_") }.forEach { e.remove(it) }
+                e.apply()
                 sb.append(String.format(Locale.ROOT, "  ✅ guardado para el nivelador: f = %.2f en %s\n", f, nombreDispositivo(dispositivo)))
             } else {
                 sb.append("  ⚠ NO guardado para el nivelador: medida poco clara (R² < $R2_MIN) o salida supuesta\n")

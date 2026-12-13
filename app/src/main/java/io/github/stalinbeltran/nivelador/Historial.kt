@@ -53,12 +53,13 @@ private val HORA = SimpleDateFormat("HH:mm:ss", Locale.ROOT)
 private val DIA = SimpleDateFormat("EEEE d 'de' MMMM", Locale.forLanguageTag("es"))
 
 private fun icono(t: String) = when (t) {
-    "BAJA" -> "↓"; "SUBE" -> "↑"; "MANUAL" -> "✋"; "CIEGO" -> "⚠"; "NO_APLICADO" -> "⛔"; else -> "·"
+    "BAJA" -> "↓"; "SUBE" -> "↑"; "MANUAL" -> "✋"; "CIEGO" -> "⚠"; "MODELO" -> "⚙"; "SALIDA" -> "🎧"; "NO_APLICADO" -> "⛔"; else -> "·"
 }
 
 private fun nombre(t: String) = when (t) {
     "BAJA" -> "bajó"; "SUBE" -> "subió"; "MANUAL" -> "tú (nuevo objetivo)"
-    "CIEGO" -> "no ve el volumen: paró"; "NO_APLICADO" -> "el sistema no lo dejó"; else -> t
+    "CIEGO" -> "no ve el volumen: paró (≤ v0.3)"
+    "MODELO" -> "cambió f (lo que ve el medidor) y siguió"; "SALIDA" -> "cambió la salida de audio"; "NO_APLICADO" -> "el sistema no lo dejó"; else -> t
 }
 
 private fun inicioDeHoy(): Long = Calendar.getInstance().apply {
@@ -88,8 +89,9 @@ fun Historial(volver: () -> Unit) {
             Column(Modifier.padding(12.dp)) {
                 Text("Hoy: ${hoy["BAJA"] ?: 0} bajadas · ${hoy["SUBE"] ?: 0} subidas · ${hoy["MANUAL"] ?: 0} tuyos", fontWeight = FontWeight.Bold)
                 Text("Última hora: ${hora["BAJA"] ?: 0} bajadas · ${hora["SUBE"] ?: 0} subidas · ${hora["MANUAL"] ?: 0} tuyos")
-                val raros = (hoy["NO_APLICADO"] ?: 0) + (hoy["CIEGO"] ?: 0)
-                if (raros > 0) Text("Hoy además: ${hoy["NO_APLICADO"] ?: 0} rechazados por el sistema · ${hoy["CIEGO"] ?: 0} paradas por no ver el volumen",
+                val raros = (hoy["NO_APLICADO"] ?: 0) + (hoy["CIEGO"] ?: 0) + (hoy["MODELO"] ?: 0) + (hoy["SALIDA"] ?: 0)
+                if (raros > 0) Text("Hoy además: ${hoy["NO_APLICADO"] ?: 0} rechazados por el sistema · ${hoy["CIEGO"] ?: 0} paradas por no ver el volumen · " +
+                    "${hoy["MODELO"] ?: 0} cambios de f · ${hoy["SALIDA"] ?: 0} cambios de salida",
                     color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             }
         }

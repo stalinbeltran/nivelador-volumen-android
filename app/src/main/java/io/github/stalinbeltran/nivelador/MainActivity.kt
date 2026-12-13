@@ -103,7 +103,7 @@ private fun arrancarConPermiso(ctx: Context) {
 
 private fun db(v: Double?) = if (v == null) "—" else String.format(Locale.ROOT, "%.1f dB", v)
 
-private enum class Vista { PRINCIPAL, AYUDA, HISTORIAL }
+private enum class Vista { PRINCIPAL, AYUDA, HISTORIAL, EN_VIVO }
 
 @Composable
 private fun Pantalla() {
@@ -112,12 +112,14 @@ private fun Pantalla() {
     when (vista) {
         Vista.AYUDA -> Ayuda { vista = Vista.PRINCIPAL }
         Vista.HISTORIAL -> Historial { vista = Vista.PRINCIPAL }
-        Vista.PRINCIPAL -> Principal(abrirAyuda = { vista = Vista.AYUDA }, abrirHistorial = { vista = Vista.HISTORIAL })
+        Vista.EN_VIVO -> EnVivo { vista = Vista.PRINCIPAL }
+        Vista.PRINCIPAL -> Principal(abrirAyuda = { vista = Vista.AYUDA }, abrirHistorial = { vista = Vista.HISTORIAL },
+            abrirEnVivo = { vista = Vista.EN_VIVO })
     }
 }
 
 @Composable
-private fun Principal(abrirAyuda: () -> Unit, abrirHistorial: () -> Unit) {
+private fun Principal(abrirAyuda: () -> Unit, abrirHistorial: () -> Unit, abrirEnVivo: () -> Unit) {
     val ctx = LocalContext.current
     val alcance = rememberCoroutineScope()
     val vivo by Estado.flujo.collectAsState()
@@ -167,6 +169,8 @@ private fun Principal(abrirAyuda: () -> Unit, abrirHistorial: () -> Unit) {
                         color = if (vivo.midiendo) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                     )
                     Text("Ahora: ${vivo.motivo}", style = MaterialTheme.typography.bodySmall)
+                    if (vivo.f < Control.F_VE) Text("f = 0: el medidor no ve el volumen en esta salida (${vivo.fFuente})",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
                     OutlinedButton(onClick = {
                         ctx.startService(NiveladorService.intent(ctx, if (vivo.pausado) NiveladorService.REANUDAR else NiveladorService.PAUSAR))
                     }) { Text(if (vivo.pausado) "B → A: volver a nivelar" else "A → B: escuchar sin nivelar") }
@@ -202,6 +206,7 @@ private fun Principal(abrirAyuda: () -> Unit, abrirHistorial: () -> Unit) {
             }
         }
 
+        Button(onClick = abrirEnVivo, modifier = Modifier.fillMaxWidth()) { Text("En vivo: ¿está ajustando? (gráfica y todo el estado)") }
         Button(onClick = abrirHistorial, modifier = Modifier.fillMaxWidth()) { Text("Historial de ajustes") }
         OutlinedButton(onClick = abrirAyuda, modifier = Modifier.fillMaxWidth()) { Text("Ayuda: que MIUI no la cierre") }
         OutlinedButton(onClick = { ctx.startActivity(Intent(ctx, DiagnosticoActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) {

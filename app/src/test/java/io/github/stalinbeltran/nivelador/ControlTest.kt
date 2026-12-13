@@ -134,26 +134,15 @@ class ControlTest {
         assertEquals(c.objetivo, guardado!!, 1e-9)
     }
 
-    @Test fun `una salida cuyo volumen el medidor no ve no acaba en el minimo`() {
-        // bluetooth con volumen absoluto, sin calibrar: el control cree f=1 y es 0
-        val c = control(objetivo = -45.0)
-        val tel = Telefono(10, c, fReal = 0.0)
-        tel.correr(30.0) { -30.0 }
-        assertTrue("se declaró ciego", c.ciego)
-        assertEquals("devolvió el volumen de antes", 10, tel.paso)
-        val cambios = tel.cambios
-        tel.correr(20.0) { -30.0 }
-        assertEquals("y ya no toca nada", cambios, tel.cambios)
-    }
-
-    @Test fun `el altavoz normal no se toma por ciego`() {
+    @Test fun `el altavoz normal no cambia de modelo`() {
         val c = control()
         val tel = Telefono(10, c)
         for (i in 0 until 6) {                  // subidas y bajadas de verdad
             tel.correr(6.0) { -20.0 }
             tel.correr(6.0) { -35.0 }
         }
-        assertTrue("se dio por ciego", !c.ciego)
+        assertEquals("cambió de modelo", 0, c.cambiosDeModelo)
+        assertEquals(1.0, c.f, 1e-9)
         assertTrue("sólo ${tel.cambios} cambios", tel.cambios >= 6)
     }
 

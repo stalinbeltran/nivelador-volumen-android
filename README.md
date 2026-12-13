@@ -4,6 +4,47 @@ App para mantener un nivel de escucha constante en todo el teléfono (Xiaomi Red
 MIUI/HyperOS, Android 13+), sin root: baja el volumen cuando lo que suena va muy fuerte y
 lo sube cuando va muy bajo.
 
+## v0.4 (2026-12-13): «En vivo», y el nivelador ya no se para solo
+
+**Por qué.** El 2026-12-13 el nivelador estaba activo y no bajó un tramo de música
+fuerte tras una voz baja. Reproducido en el simulador (`EscenarioTest`), el altavoz lo
+baja en < 0,5 s, así que la causa estaba fuera de lo que el simulador modela. Y hay una
+que encaja con «activo pero no regula»: hasta v0.3, si dos bajadas seguidas **no se
+veían** en la medida (un bluetooth que aplica el volumen en el auricular), el control
+se declaraba «ciego», devolvía el volumen y **no tocaba nada más hasta pausar o cambiar
+de salida**. No se ha comprobado que fuera eso: la pantalla nueva sirve para verlo.
+
+**En vivo** (botón en la pantalla principal):
+
+- **Gráfica de nivel**: lo que oyes (estimado) contra el objetivo y la zona en la que no
+  toca nada, más lo que mide el medidor. 1, 5 o 30 min; se puede congelar.
+- **Gráfica del paso de volumen** con cada ajuste marcado: ↓ bajó, ↑ subió, ✋ tú,
+  ⚙ cambió f, 🎧 cambió la salida, ⛔ el sistema no lo dejó.
+- **Todo el estado con el que decide**: a qué salida manda Android la música y todas las
+  conectadas (tipo, producto, id), qué **f** usa y de dónde sale, la curva de dB por
+  paso, si Android dice que suena música, si el medidor recibe señal, **cada cuánto
+  mide de verdad** (si MIUI frena el servicio se ve aquí), objetivo, zona, la decisión
+  de cada momento y la última comprobación de una bajada.
+- **Compartir traza (CSV)**: los últimos ~30 min, una fila cada 150 ms con todo lo
+  anterior. Vive en memoria del proceso: sobrevive a apagar y encender el nivelador,
+  **no** a que Android mate la app.
+
+**El control (`Control.kt`)**, dos cambios con su test:
+
+| | |
+|---|---|
+| Lo que oyes lleva el volumen entero | `oyes = medido − f·dB(paso) + dB(paso)`. Hasta v0.3 era `+ f·dB(paso)`: con un bluetooth calibrado a f ≈ 0, bajar el volumen no cambiaba nada en el modelo y bajaba hasta el mínimo |
+| Nunca se para | si el medidor no ve dos bajadas seguidas, pasa a **f = 0**, devuelve lo que bajó a ciegas, **sigue bajando lo fuerte** y lo recuerda para ese dispositivo (gana a la calibración hasta que vuelvas a calibrar; botón «Olvidar el f detectado») |
+| f = 0 → 1 NO se hace solo | se **avisa** en «última comprobación». Hecho por error en un bluetooth, sube el volumen hasta el máximo de seguridad (medido en el simulador: con golpes a ~1 Hz la comprobación se sincroniza con el ritmo y «ve» bajadas que no existen) |
+
+⚠ Verificado en la JVM (23 tests, `./gradlew testDebugUnitTest`) y compilado. **No
+probado en el teléfono**: ni la pantalla, ni el bluetooth de verdad.
+
+Límites conocidos, sin arreglar: el objetivo se recorta a −80 dB, así que al pasar a
+f = 0 con un paso muy bajo el desplazamiento puede quedarse corto; y el f detectado se
+recuerda por **tipo + nombre de producto**, no por dispositivo concreto (dos auriculares
+del mismo modelo lo comparten).
+
 ## Cómo funciona (v0.2)
 
 Mide la mezcla de TODO lo que suena con el `Visualizer` de la sesión 0 y mueve el volumen
@@ -28,7 +69,7 @@ esa curva medida (`ControlTest`, `./gradlew testDebugUnitTest`):
 | Puerta de ruido | en silencio, sin música o cerca del suelo del medidor no sube |
 | Máximo de seguridad | nunca pone un paso por encima del elegido (tú sí puedes) |
 | Tus botones mandan | si cambias el volumen a mano, ese nivel pasa a ser el objetivo |
-| Se comprueba solo | si tras bajar el volumen lo medido no baja (salida que el medidor no ve, p. ej. bluetooth sin calibrar), a la segunda vez **vuelve al paso de antes y para**, y lo avisa |
+| Se comprueba solo | si tras bajar el volumen lo medido no baja (salida que el medidor no ve, p. ej. bluetooth sin calibrar), a la segunda vez vuelve al paso de antes y **sigue con f = 0** (hasta v0.3: **paraba**) |
 | Volumen seguro | si el sistema no aplica un cambio (aviso de volumen con auriculares), no lo toma por tuyo |
 
 ⚠ Esto prueba la lógica. Cómo **suena** y si el servicio sobrevive 30 min con la pantalla

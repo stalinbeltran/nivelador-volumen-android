@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.StateFlow
 /** Un ajuste de volumen, o algo que lo explica. */
 data class Ajuste(
     val ms: Long,              // hora (epoch, ms)
-    val tipo: String,          // BAJA · SUBE · MANUAL · CIEGO · NO_APLICADO
+    val tipo: String,          // BAJA · SUBE · MANUAL · MODELO · SALIDA · NO_APLICADO (CIEGO: ≤ v0.3)
     val de: Int,               // paso antes
     val a: Int,                // paso después
     val nivelDb: Double?,      // nivel que se oía cuando se decidió
