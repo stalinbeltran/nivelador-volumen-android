@@ -124,6 +124,12 @@ de ESTE teléfono que no se puede medir desde ningún otro sitio.
 
 ## Firma
 
+⚠⚠ **CLAVE NUEVA desde v0.4.6 (2026-12-13).** La de v0.1.1–v0.3.5 vivía sólo en
+`~/.config/nivelador/` de un dev que se destruyó, y se perdió con él. Pasar de v0.3.x a
+v0.4.6 obliga a **desinstalar una vez** (se pierden ajustes, calibración e historial).
+La clave nueva está **respaldada en el almacén**: `foveal-vision-data/claves/nivelador/`
+(con su contraseña y cómo usarla en un dev nuevo). Huella en [`firma.sha256`](firma.sha256).
+
 ⚠ **Estado al 2026-12-06: el CI todavía NO está activo.** El token con el que trabaja
 Claude no tiene los permisos *Workflows* ni *Secrets*, así que el workflow espera en
 [`ci/apk.yml`](ci/apk.yml) (fuera de `.github/workflows/` para poder empujarlo) y las
