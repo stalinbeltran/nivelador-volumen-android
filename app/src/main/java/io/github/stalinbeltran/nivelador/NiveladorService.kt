@@ -47,6 +47,12 @@ class NiveladorService : Service() {
         const val REANUDAR = "reanudar"
         const val SALIR = "salir"
         const val OLVIDAR_MODELO = "olvidar_modelo"
+        // v0.5: la sesión de depuración en línea (micrófono + marcas del usuario)
+        const val DEPURAR_ON = "depurar_on"
+        const val DEPURAR_OFF = "depurar_off"
+        const val MARCA_ALTO = "marca_alto"
+        const val MARCA_BAJO = "marca_bajo"
+        const val MARCA_BIEN = "marca_bien"
         private const val CANAL = "nivelador"
         private const val NOTIF = 1
         private const val PERIODO_MS = 150L
@@ -146,6 +152,10 @@ class NiveladorService : Service() {
             PAUSAR -> { pausado = true; control.reiniciar(); forzarSalida = true }
             REANUDAR -> { pausado = false; control.reiniciar(); forzarSalida = true }
             OLVIDAR_MODELO -> { olvidarModelo(); control.reiniciar() }
+            MARCA_ALTO -> Depuracion.marcar(this, "ALTO")
+            MARCA_BAJO -> Depuracion.marcar(this, "BAJO")
+            MARCA_BIEN -> Depuracion.marcar(this, "BIEN")
+            DEPURAR_OFF -> { Depuracion.parar(); primerPlano(false) }
         }
         if (!enMarcha) {
             try {
@@ -173,9 +183,32 @@ class NiveladorService : Service() {
             }
             reloj.post(tic)
         }
+        // Después del arranque normal: el tipo micrófono sólo se puede pedir con la app
+        // delante (Android 14), y DEPURAR_ON llega desde el botón de la pantalla.
+        if (intent?.action == DEPURAR_ON && !Depuracion.activa.value) {
+            val err = primerPlano(true) ?: Depuracion.arrancar(this)
+            if (err != null && !Depuracion.activa.value) Depuracion.arrancar(this) // sin micrófono, pero con marcas
+            if (err != null) Depuracion.estado.value = "⚠ sesión SIN micrófono: $err"
+        }
         Estado.vivo.update { it.copy(corriendo = true, pausado = pausado, error = null) }
         actualizarNotif(forzar = true)
         return START_STICKY
+    }
+
+    /** Vuelve a ponerse en primer plano, con o sin el tipo micrófono. Devuelve el error, si lo hay. */
+    private fun primerPlano(conMic: Boolean): String? = try {
+        if (Build.VERSION.SDK_INT >= 30) {
+            val tipo = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK or
+                (if (conMic) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0)
+            startForeground(NOTIF, notificacion(textoNotif.ifEmpty { "Nivelador" }), tipo)
+        } else startForeground(NOTIF, notificacion(textoNotif.ifEmpty { "Nivelador" })) // startForegroundService lo exige
+        null
+    } catch (e: Throwable) {
+        Log.e(TAG, "startForeground con micrófono=$conMic falló", e)
+        if (conMic) try {
+            startForeground(NOTIF, notificacion(textoNotif.ifEmpty { "Nivelador" }), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        } catch (_: Throwable) {}
+        "Android no dejó usar el micrófono en segundo plano: ${e.message}"
     }
 
     /** Un Visualizer(0) listo para medir. Lanza si Android no lo deja. */
@@ -328,6 +361,7 @@ class NiveladorService : Service() {
         while (ticsRecientes.size > 66) ticsRecientes.removeFirst()
         var evento: String? = eventoPendiente
         eventoPendiente = null
+        Depuracion.marcaPendiente?.let { evento = it; Depuracion.marcaPendiente = null }
 
         // ¿Mide de verdad? Con música sonando, un cero sostenido es que no.
         if (musica && medido <= -96.0) { if (ceroDesdeMs == null) ceroDesdeMs = ahora } else ceroDesdeMs = null
@@ -388,7 +422,7 @@ class NiveladorService : Service() {
         val pasoAhora = audio.getStreamVolume(S)
         Traza.viva.anotar(Muestra(System.currentTimeMillis(), medido, contenido, salida, control.objetivo,
             control.bandaBaja, control.bandaAlta, pasoAhora, musica, control.f, Estado.vivo.value.salida,
-            ticMs, evento, motivo))
+            ticMs, evento, motivo, Depuracion.mic?.nivelDb))
         val bajo = control.bajoDesde()
         Estado.vivo.update {
             it.copy(
@@ -412,7 +446,8 @@ class NiveladorService : Service() {
         if (!forzar && ahora - ultimaNotifMs < 1000) return
         ultimaNotifMs = ahora
         val e = Estado.vivo.value
-        val texto = when {
+        val mic = if (Depuracion.activa.value) "🐞 " + (Depuracion.mic?.nivelDb?.let { String.format(Locale.ROOT, "mic %.0f · ", it) } ?: "sin mic · ") else ""
+        val texto = mic + when {
             pausado -> "En pausa · paso ${e.paso}"
             e.diagnosticoTieneMedidor -> "⚠ Diagnóstico abierto: tiene el medidor y no nivelo. Ciérralo"
             !e.midiendo -> "⚠ el medidor no recibe señal · paso ${e.paso}"
@@ -431,20 +466,30 @@ class NiveladorService : Service() {
         val pausa = if (pausado) REANUDAR else PAUSAR
         val pPausa = PendingIntent.getService(this, 1, intent(this, pausa), flags)
         val pSalir = PendingIntent.getService(this, 2, intent(this, SALIR), flags)
-        return Notification.Builder(this, CANAL)
+        val b = Notification.Builder(this, CANAL)
             .setSmallIcon(android.R.drawable.ic_lock_silent_mode_off)
             .setContentTitle("Nivelador")
             .setContentText(texto)
             .setContentIntent(abrir)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .addAction(Notification.Action.Builder(null, if (pausado) "Reanudar" else "Pausar", pPausa).build())
-            .addAction(Notification.Action.Builder(null, "Salir", pSalir).build())
-            .build()
+        // En depuración los tres botones son para el usuario: decir «alto», «bajo» y mandar.
+        // Pausar y Salir siguen en la app.
+        if (Depuracion.activa.value) {
+            b.addAction(Notification.Action.Builder(null, "🔊 ALTO", PendingIntent.getService(this, 3, intent(this, MARCA_ALTO), flags)).build())
+            b.addAction(Notification.Action.Builder(null, "🔉 BAJO", PendingIntent.getService(this, 4, intent(this, MARCA_BAJO), flags)).build())
+            b.addAction(Notification.Action.Builder(null, "📤 Enviar",
+                PendingIntent.getActivity(this, 5, Intent(this, EnviarActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), flags)).build())
+        } else {
+            b.addAction(Notification.Action.Builder(null, if (pausado) "Reanudar" else "Pausar", pPausa).build())
+            b.addAction(Notification.Action.Builder(null, "Salir", pSalir).build())
+        }
+        return b.build()
     }
 
     private fun detener() {
         enMarcha = false
+        Depuracion.parar()
         try { audio.unregisterAudioDeviceCallback(salidas) } catch (_: Throwable) {}
         reloj.removeCallbacksAndMessages(null)
         try { visualizer?.release() } catch (_: Throwable) {}
@@ -456,6 +501,7 @@ class NiveladorService : Service() {
 
     override fun onDestroy() {
         enMarcha = false
+        Depuracion.parar()
         try { audio.unregisterAudioDeviceCallback(salidas) } catch (_: Throwable) {}
         reloj.removeCallbacksAndMessages(null)
         try { visualizer?.release() } catch (_: Throwable) {}

@@ -46,6 +46,8 @@ class Calibracion(private val audio: AudioManager, private val prefs: SharedPref
         private const val PUNTOS_MIN = 4
         private const val RANGO_MIN_DB = 6.0
         private const val R2_MIN = 0.9
+        const val PASO_MIN_INICIO = 8
+        const val ULTIMA = "ultima_calibracion" // el resultado, para el json de depuración
 
         /** f de una salida, si se calibró: lo que usa el nivelador para compensar. */
         fun fGuardado(prefs: SharedPreferences, tipo: Int): Double? =
@@ -104,7 +106,10 @@ class Calibracion(private val audio: AudioManager, private val prefs: SharedPref
         if (activa) return "ya está calibrando"
         if (audio.isMusicActive) return "pausa la música antes: la calibración necesita silencio"
         val actual = audio.getStreamVolume(S)
-        if (actual < 4) return "sube el volumen a 8 o más: la calibración sólo BAJA desde el paso actual (ahora $actual)"
+        // Hasta v0.4.7 el mensaje decía «8 o más» y el código dejaba desde 4: con el paso 4
+        // el ruido sale a −24 + (−38) ≈ −62 dB y en los pasos siguientes a −74…−84, o sea
+        // que la calibración corría SIN que se oyera nada (2026-12-17).
+        if (actual < PASO_MIN_INICIO) return "sube el volumen a $PASO_MIN_INICIO o más: la calibración sólo BAJA desde el paso actual (ahora $actual) y con menos no se oye"
         pasoOriginal = actual
         prefs.edit().putInt(CLAVE, actual).commit() // en disco ANTES de tocar nada
         val minimo = maxOf(1, audio.getStreamMinVolume(S), actual - (PASOS_MAX - 1))
@@ -123,7 +128,8 @@ class Calibracion(private val audio: AudioManager, private val prefs: SharedPref
     fun estado(): String = when {
         !activa -> ""
         indice < 0 -> "Calibrando: midiendo el silencio…"
-        else -> "Calibrando: paso ${pasos[indice]} (${indice + 1}/${pasos.size}) · ruido a ${RUIDO_DBFS.toInt()} dBFS"
+        else -> String.format(Locale.ROOT, "Calibrando: paso %d (%d/%d) · ruido a %d dBFS → sale a ≈ %.0f dB · %s",
+            pasos[indice], indice + 1, pasos.size, RUIDO_DBFS.toInt(), RUIDO_DBFS + volDb(pasos[indice]), reproductor())
     }
 
     /** Una medida del Visualizer. Hace avanzar la calibración. */
@@ -156,6 +162,7 @@ class Calibracion(private val audio: AudioManager, private val prefs: SharedPref
             val error = arrancarRuido()
             if (error != null) { cancelar(error); return }
         }
+        if (indice == 1) notaReproductor = reproductor() // ya lleva un paso sonando
         if (indice >= pasos.size) { terminar(); return }
         if (!fijarVolumen(pasos[indice])) { cancelar("el sistema no dejó cambiar el volumen (¿No molestar?)"); return }
         puntos.add(Punto(pasos[indice]))
@@ -166,7 +173,22 @@ class Calibracion(private val audio: AudioManager, private val prefs: SharedPref
         if (!activa) return
         parar()
         resultado = "❌ cancelada: $motivo (volumen restaurado a $pasoOriginal)"
+        guardarResultado()
     }
+
+    private fun guardarResultado() = prefs.edit()
+        .putString(ULTIMA, java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(java.util.Date()) + " · " + resultado).apply()
+
+    /** ¿Está sonando de verdad el ruido? Estado del AudioTrack y a dónde lo manda Android. */
+    private fun reproductor(): String {
+        val t = track ?: return "sin reproductor"
+        return try {
+            val estado = when (t.playState) { AudioTrack.PLAYSTATE_PLAYING -> "sonando"; AudioTrack.PLAYSTATE_PAUSED -> "en pausa"; else -> "PARADO" }
+            val dev = t.routedDevice?.let { nombreDispositivo(it.type) } ?: "salida desconocida"
+            "$estado por $dev · cabeza ${t.playbackHeadPosition}"
+        } catch (e: Throwable) { "reproductor: ${e.message}" }
+    }
+    private var notaReproductor = ""
 
     // Nunca lanza: es el camino de salida, y si fallara dejaría el volumen bajado.
     private fun parar() {
@@ -257,6 +279,8 @@ class Calibracion(private val audio: AudioManager, private val prefs: SharedPref
         val sb = StringBuilder()
         sb.append("salida: ${nombreDispositivo(dispositivo)}${if (dispositivoSupuesto) " (SUPUESTA: Android < 13 no lo dice)" else ""} · ruido ${RUIDO_DBFS.toInt()} dBFS · pasos ${pasos.first()}→${pasos.last()} · restaurado a $pasoOriginal\n")
         sb.append(String.format(Locale.ROOT, "  silencio antes de sonar: RMS %.1f dBFS (n=%d)\n", fondo.rms, fondo.n))
+        sb.append(String.format(Locale.ROOT, "  el ruido salió a ≈ %.0f dB en el paso %d y ≈ %.0f dB en el %d · reproductor: %s\n",
+            RUIDO_DBFS + volDb(pasos.first()), pasos.first(), RUIDO_DBFS + volDb(pasos.last()), pasos.last(), notaReproductor))
         sb.append("  paso · dB sistema · RMS medido · onda · medido−(ruido+dB sistema)\n")
         val xyRms = mutableListOf<Pair<Double, Double>>()
         val xyOnda = mutableListOf<Pair<Double, Double>>()
@@ -286,5 +310,6 @@ class Calibracion(private val audio: AudioManager, private val prefs: SharedPref
             }
         }
         resultado = sb.toString().trimEnd()
+        guardarResultado()
     }
 }

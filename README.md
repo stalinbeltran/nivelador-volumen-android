@@ -4,6 +4,48 @@ App para mantener un nivel de escucha constante en todo el teléfono (Xiaomi Red
 MIUI/HyperOS, Android 13+), sin root: baja el volumen cuando lo que suena va muy fuerte y
 lo sube cuando va muy bajo.
 
+## v0.4.8 (2026-12-17): DEPURACIÓN EN LÍNEA — tú marcas «alto»/«bajo», la app lo manda todo
+
+**Por qué.** Con el objetivo en −63 dB un vídeo seguía sonando, y un tramo muy bajo
+(~5:40 de un vídeo de YouTube) no subía. Sin datos del teléfono sólo se podía simular
+([`diagnosticos/2026-12-17-f-cero/`](diagnosticos/2026-12-17-f-cero/)). Ahora la app recoge
+lo que hace falta para verlo, con tu juicio al lado.
+
+**Qué hace** (tarjeta «🐞 Depuración en línea» de la pantalla principal):
+
+- **Micrófono**: mide lo que suena DE VERDAD en la habitación (el medidor de siempre ve la
+  señal digital, no el altavoz) y guarda los últimos 40 s en memoria. Sin calibrar: sus dB
+  sirven para comparar momentos, no son dB SPL. ⚠ Graba también lo que se hable cerca.
+- **Marcas** 🔊 ALTO · 🔉 BAJO · 👌 BIEN, en la pantalla **y en la notificación** (sin salir
+  del vídeo). Cada una guarda el estado entero en ese instante y un clip de 15 s antes y
+  5 s después.
+- **Un solo json** con todo: estado, salida, f y su fuente, curva de dB, preferencias
+  (incluida la última calibración), lo que pasa en el audio del teléfono (volúmenes de cada
+  stream, No molestar, quién reproduce y quién graba), las marcas con su clip `.wav` en
+  base64, la traza entera (gzip+base64, con la columna `mic_db` nueva) y el historial.
+- **Se manda solo**: con GitHub configurado (repo PRIVADO + token sólo de ese repo) se sube
+  cada marca 5 s después y con «📤 Enviar». Sin GitHub, «Enviar» abre Telegram con el json:
+  el coordinador lo guarda y se lo pasa a Claude (`data/archivos/`).
+- Para leerlo: `python3 -I herramientas/leer_sesion.py <sesion.json>` (traza.csv,
+  historial.tsv, los .wav y un resumen).
+
+```
+tú → (app) 🐞 Depuración en línea: ON          ← ejemplo, NO ejecutado en el teléfono
+app ← 🎙 sesión de depuración en marcha · notificación con 🔊 ALTO · 🔉 BAJO · 📤 Enviar
+tú → (YouTube, 5:40) baja la persiana → 🔉 BAJO
+app ← 🔉 marca 1 «BAJO» a las 15:40:12 · se sube en 5 s
+app ← ☁️ subido 15:40:18: sesiones/2026-12-17/nivelador-…-marca1-bajo.json (900 KB)
+```
+
+**Y la calibración silenciosa.** La calibración pedía «volumen 8 o más» pero el código
+dejaba desde el paso 4, y ahí el ruido sale a ≈ −62 dB y luego a −74…−84: corría sin que
+se oyera nada. Ahora exige 8 de verdad, dice a cuántos dB sale el ruido en cada paso y si
+el reproductor está sonando (y por dónde), y guarda el resultado para el json.
+
+⚠ Verificado: compila, 30 tests en la JVM (4 nuevos, `AnilloAudioTest`), firma con la
+huella de `firma.sha256`. **No probado en el teléfono**: ni el micrófono en segundo plano,
+ni los botones de la notificación, ni la subida.
+
 ## v0.4.7 (2026-12-13): la CAUSA del fallo de hoy — el Diagnóstico le quitaba el medidor
 
 **Lo que pasó.** El diagnóstico compartido ese día decía `midiendo desde hace 10870 s`: la

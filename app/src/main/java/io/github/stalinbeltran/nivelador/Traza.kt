@@ -20,6 +20,7 @@ data class Muestra(
     val ticMs: Long,           // tiempo desde el tic anterior (150 si nadie lo frena)
     val evento: String?,       // BAJA, SUBE, MANUAL, MODELO, SALIDA, NO_APLICADO…
     val motivo: String,
+    val micDb: Double? = null, // v0.5: lo que oye el MICRÓFONO (sesión de depuración), dBFS relativos
 )
 
 /**
@@ -65,7 +66,7 @@ class Traza(val capacidad: Int = 12_000) {
         fun csv(lista: List<Muestra>): String {
             val hora = SimpleDateFormat("HH:mm:ss.SSS", Locale.ROOT)
             val sb = StringBuilder(lista.size * 110 + 200)
-            sb.append("hora,medido_db,contenido_db,oyes_db,objetivo_db,banda_baja,banda_alta,paso,musica,f,salida,tic_ms,evento,motivo\n")
+            sb.append("hora,medido_db,contenido_db,oyes_db,objetivo_db,banda_baja,banda_alta,paso,musica,f,salida,tic_ms,evento,motivo,mic_db\n")
             for (m in lista) {
                 sb.append(hora.format(Date(m.ms))).append(',')
                     .append(d(m.medidoDb)).append(',').append(d(m.contenidoDb)).append(',').append(d(m.oyesDb)).append(',')
@@ -73,7 +74,7 @@ class Traza(val capacidad: Int = 12_000) {
                     .append(m.paso).append(',').append(if (m.musica) 1 else 0).append(',')
                     .append(String.format(Locale.ROOT, "%.2f", m.f)).append(',')
                     .append(limpio(m.salida)).append(',').append(m.ticMs).append(',')
-                    .append(m.evento ?: "").append(',').append(limpio(m.motivo)).append('\n')
+                    .append(m.evento ?: "").append(',').append(limpio(m.motivo)).append(',').append(d(m.micDb)).append('\n')
             }
             return sb.toString()
         }

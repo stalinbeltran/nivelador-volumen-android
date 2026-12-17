@@ -33,6 +33,8 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -211,6 +213,68 @@ private fun Principal(abrirAyuda: () -> Unit, abrirHistorial: () -> Unit, abrirE
         OutlinedButton(onClick = abrirAyuda, modifier = Modifier.fillMaxWidth()) { Text("Ayuda: que MIUI no la cierre") }
         OutlinedButton(onClick = { ctx.startActivity(Intent(ctx, DiagnosticoActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) {
             Text("Diagnóstico y calibración")
+        }
+        DepuracionTarjeta(vivo)
+    }
+}
+
+/**
+ * v0.5: la sesión de depuración en línea. Graba el micrófono, deja marcar «alto»/«bajo»
+ * (aquí y en la notificación) y manda TODO en un json: a GitHub sola, o por Telegram.
+ */
+@Composable
+private fun DepuracionTarjeta(vivo: Vivo) {
+    val ctx = LocalContext.current
+    val activa by Depuracion.activa.collectAsState()
+    val estado by Depuracion.estado.collectAsState()
+    val marcas by Depuracion.numMarcas.collectAsState()
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("🐞 Depuración en línea", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Switch(checked = activa, onCheckedChange = { on ->
+                    if (on) {
+                        if (!tienePermisoMic(ctx)) { Toast.makeText(ctx, "Falta el permiso de micrófono", Toast.LENGTH_LONG).show(); return@Switch }
+                        try { ctx.startForegroundService(NiveladorService.intent(ctx, NiveladorService.DEPURAR_ON)) }
+                        catch (e: Exception) { Toast.makeText(ctx, "No pude: ${e.message}", Toast.LENGTH_LONG).show() }
+                    } else ctx.startService(NiveladorService.intent(ctx, NiveladorService.DEPURAR_OFF))
+                })
+            }
+            Text("Graba con el micrófono lo que suena de verdad y te deja decir cuándo está ALTO o BAJO " +
+                "(también desde la notificación, sin salir del vídeo). Cada marca guarda 15 s antes y 5 s después.",
+                style = MaterialTheme.typography.bodySmall)
+            if (activa) {
+                val mic = Depuracion.mic?.nivelDb
+                Text("Micrófono: ${if (mic == null) "—" else String.format(Locale.ROOT, "%.0f dB", mic)} · " +
+                    "oyes (estimado) ${db(vivo.salidaDb)} · objetivo ${db(vivo.objetivoDb)} · paso ${vivo.paso} · marcas $marcas")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { ctx.startService(NiveladorService.intent(ctx, NiveladorService.MARCA_ALTO)) }) { Text("🔊 Alto") }
+                    Button(onClick = { ctx.startService(NiveladorService.intent(ctx, NiveladorService.MARCA_BAJO)) }) { Text("🔉 Bajo") }
+                    OutlinedButton(onClick = { ctx.startService(NiveladorService.intent(ctx, NiveladorService.MARCA_BIEN)) }) { Text("👌 Bien") }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(enabled = Depuracion.conGithub(ctx), onClick = { Depuracion.subir(ctx, "enviar") }) { Text("☁️ Subir") }
+                OutlinedButton(onClick = { Depuracion.compartir(ctx, "enviar") }) { Text("📤 Por Telegram") }
+            }
+            if (estado.isNotEmpty()) Text(estado, style = MaterialTheme.typography.bodySmall)
+
+            var abierta by remember { mutableStateOf(false) }
+            OutlinedButton(onClick = { abierta = !abierta }) {
+                Text(if (Depuracion.conGithub(ctx)) "GitHub: ${Depuracion.repo(ctx)} ✅" else "Configurar subida automática (GitHub)")
+            }
+            if (abierta) {
+                var repo by remember { mutableStateOf(Depuracion.repo(ctx)) }
+                var token by remember { mutableStateOf(Depuracion.token(ctx)) }
+                OutlinedTextField(repo, { repo = it }, label = { Text("repo (dueño/nombre), PRIVADO") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(token, { token = it }, label = { Text("token (sólo Contents de ese repo)") }, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+                Text("El token se queda en el teléfono: no lo pegues en el chat.", style = MaterialTheme.typography.bodySmall)
+                Button(onClick = {
+                    Depuracion.guardarGithub(ctx, repo, token); abierta = false
+                    Toast.makeText(ctx, "Guardado. Prueba con «☁️ Subir».", Toast.LENGTH_LONG).show()
+                }) { Text("Guardar") }
+            }
         }
     }
 }
