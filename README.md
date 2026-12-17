@@ -4,6 +4,21 @@ App para mantener un nivel de escucha constante en todo el teléfono (Xiaomi Red
 MIUI/HyperOS, Android 13+), sin root: baja el volumen cuando lo que suena va muy fuerte y
 lo sube cuando va muy bajo.
 
+## v0.4.9 (2026-12-17): el audio iba a unos auriculares bluetooth y la app creía que era el altavoz
+
+Lo encontró la primera sesión de depuración en línea. Detalle, datos y figura en
+[`diagnosticos/2026-12-17-bluetooth-oculto/`](diagnosticos/2026-12-17-bluetooth-oculto/).
+
+- Android devolvía una ruta **vacía** para la música con unos CETW581 conectados, y la app suponía el altavoz:
+  curva de dB y f del altavoz. Ahora **deduce** la salida de lo conectado (bluetooth / cable / USB antes que el
+  altavoz) y la marca `DEDUCIDA`.
+- En bluetooth el f de partida es 0: el medidor no ve el volumen (medido: bajó 9 dB y vio 1,4).
+- Se olvida una vez el f = 0 que se había guardado para el altavoz con el bluetooth oculto.
+- El límite de **volumen seguro** de Android en auriculares («pedí 15 y el sistema dejó 11») ahora se nombra
+  y dice cómo quitarlo: subir a mano y aceptar el aviso.
+
+⚠ **NO probado en el teléfono**: compila, 30/30 tests, firma `9c7cf7d9…7a2b`.
+
 ## v0.4.8 (2026-12-17): DEPURACIÓN EN LÍNEA — tú marcas «alto»/«bajo», la app lo manda todo
 
 **Por qué.** Con el objetivo en −63 dB un vídeo seguía sonando, y un tramo muy bajo

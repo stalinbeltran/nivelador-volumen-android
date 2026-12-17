@@ -69,6 +69,23 @@ class NiveladorService : Service() {
             AudioDeviceInfo.TYPE_DOCK, AudioDeviceInfo.TYPE_LINE_ANALOG, AudioDeviceInfo.TYPE_LINE_DIGITAL,
         )
 
+        /** Prioridad de Android para la música cuando hay varias salidas conectadas: lo
+         *  que se conecta (bluetooth, cable, USB) gana al altavoz. Se usa SÓLO cuando
+         *  getAudioDevicesForAttributes no dice la ruta: medido el 2026-12-17, con unos
+         *  CETW581 conectados devolvía [] y la app suponía el altavoz (curva y f ajenos). */
+        private val PRIORIDAD_MEDIA = intArrayOf(
+            26 /* TYPE_BLE_HEADSET */, 27 /* TYPE_BLE_SPEAKER */, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_HEARING_AID, AudioDeviceInfo.TYPE_USB_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET,
+        )
+
+        /** Salidas donde el medidor NO ve el volumen del sistema (lo aplica el auricular).
+         *  Medido el 2026-12-17 en CETW581: bajó 9 dB y el medidor vio 1,4 dB. */
+        private val BT_SIN_VOLUMEN = setOf(26, 27, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_HEARING_AID)
+
+        fun deducirSalida(conectadas: List<AudioDeviceInfo>): AudioDeviceInfo? =
+            PRIORIDAD_MEDIA.asSequence().mapNotNull { t -> conectadas.firstOrNull { it.type == t } }.firstOrNull()
+
         fun intent(ctx: Context, accion: String) = Intent(ctx, NiveladorService::class.java).setAction(accion)
 
         /** Arranca en primer plano. Devuelve el error si Android no lo deja. */
@@ -139,6 +156,14 @@ class NiveladorService : Service() {
     override fun onCreate() {
         super.onCreate()
         audio = getSystemService(AUDIO_SERVICE) as AudioManager
+        // v0.4.9: el f=0 del altavoz se aprendió con el audio en unos auriculares bluetooth
+        // que Android no reportaba (ver diagnosticos/2026-12-17-bluetooth-oculto). Se olvida
+        // una vez; si el altavoz de verdad no lo ve, se vuelve a detectar en dos bajadas.
+        if (!prefs.getBoolean("migr_049_fauto_altavoz", false)) {
+            val e = prefs.edit()
+            prefs.all.keys.filter { it.startsWith("fauto_${AudioDeviceInfo.TYPE_BUILTIN_SPEAKER}_") }.forEach { e.remove(it) }
+            e.putBoolean("migr_049_fauto_altavoz", true).apply()
+        }
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
             NotificationChannel(CANAL, "Nivelador en marcha", NotificationManager.IMPORTANCE_LOW)
@@ -288,9 +313,13 @@ class NiveladorService : Service() {
                 elegida?.let { tipo = it.type }
             } catch (_: Throwable) {}
         }
-        val conectadas = try {
-            audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { describir(it) }
+        val dispositivos = try {
+            audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()
         } catch (_: Throwable) { emptyList() }
+        val conectadas = dispositivos.map { describir(it) }
+        // Android no dijo la ruta: no se supone el altavoz si hay algo conectado que gana.
+        var deducida = false
+        if (elegida == null) deducirSalida(dispositivos)?.let { elegida = it; tipo = it.type; deducida = true }
         val producto = elegida?.productName?.toString() ?: ""
         val clave = "$tipo|$producto|${elegida?.id ?: -1}"
         Estado.vivo.update { it.copy(rutasMedia = rutas, salidasConectadas = conectadas) }
@@ -322,14 +351,16 @@ class NiveladorService : Service() {
         val (f, fuente) = when {
             auto != null -> auto to "detectado solo en este dispositivo"
             cal != null -> cal to "calibrado (para todo «${Calibracion.nombreSalida(tipo)}»)"
+            tipo in BT_SIN_VOLUMEN -> 0.0 to "supuesto: en bluetooth el medidor no ve el volumen (medido 2026-12-17)"
             else -> 1.0 to "supuesto, sin calibrar (lo medido en el altavoz)"
         }
         control.f = f
         control.reiniciar() // otra salida, otros niveles: no se mezclan
-        val detalle = elegida?.let { describir(it) } ?: "altavoz (SUPUESTO: Android no dijo a dónde va el audio)"
+        val detalle = elegida?.let { describir(it) + if (deducida) " (DEDUCIDA: Android no dijo la ruta; es lo conectado que gana al altavoz)" else "" }
+            ?: "altavoz (SUPUESTO: Android no dijo a dónde va el audio)"
         Estado.vivo.update {
             it.copy(salida = Calibracion.nombreSalida(tipo), f = f, fFuente = fuente, salidaDetalle = detalle,
-                salidaSupuesta = elegida == null, tablaDb = tabla.toList(), tablaFuente = fuentes.joinToString(" + "),
+                salidaSupuesta = elegida == null || deducida, tablaDb = tabla.toList(), tablaFuente = fuentes.joinToString(" + "),
                 pasoMaxSistema = max)
         }
         val texto = String.format(Locale.ROOT, "%s → %s · f=%.2f (%s)", antes ?: "arranque", detalle, f, fuente)
@@ -411,8 +442,14 @@ class NiveladorService : Service() {
                     if (enMarcha && real != pedido) {
                         control.noAplicado(real)
                         pasoVisto = real
-                        anotar("NO_APLICADO", pedido, real, null, "pedí $pedido y el sistema dejó $real")
-                        ultimoAjuste = "⛔ pedí $pedido y el sistema dejó $real (${horaCorta.format(java.util.Date())})"
+                        // Subiendo en auriculares, lo normal es el límite de volumen seguro de
+                        // Android (medido 2026-12-13/17: «pedí 15 y el sistema dejó 11»). La app
+                        // no puede saltárselo: sólo tú, aceptando su aviso.
+                        val seguro = pedido > real && tipoSalida != AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                        val texto = "pedí $pedido y el sistema dejó $real" +
+                            if (seguro) " · límite de volumen seguro de Android: sube a mano con los botones y acepta su aviso" else ""
+                        anotar("NO_APLICADO", pedido, real, null, texto)
+                        ultimoAjuste = "⛔ $texto (${horaCorta.format(java.util.Date())})"
                         Log.w(TAG, "pedí el paso $pedido y quedó $real")
                     }
                 }, 400)
