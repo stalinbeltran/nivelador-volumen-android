@@ -83,7 +83,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Sólo la primera vez: al girar la pantalla el intent conserva el extra, y
         // volvería a encender lo que el usuario acaba de apagar.
-        if (savedInstanceState == null) consumirArrancar(intent)
+        if (savedInstanceState == null) {
+            Observador.anotar(this, "APP_ABIERTA", Observador.version(this))
+            consumirArrancar(intent)
+        }
         setContent {
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
                 Surface(Modifier.fillMaxSize()) { Pantalla() }
@@ -187,7 +190,10 @@ private fun Principal(abrirAyuda: () -> Unit, abrirHistorial: () -> Unit, abrirE
                     var objetivo by remember(a.objetivoDb) { mutableFloatStateOf(a.objetivoDb.toFloat()) }
                     Text(String.format(Locale.ROOT, "Nivel objetivo: %.0f dB", objetivo))
                     Slider(objetivo, { objetivo = it }, valueRange = Control.OBJETIVO_MIN.toFloat()..Control.OBJETIVO_MAX.toFloat(),
-                        onValueChangeFinished = { alcance.launch { RepoAjustes.objetivo(ctx, objetivo.toDouble()) } })
+                        onValueChangeFinished = {
+                            Observador.anotar(ctx, "OBJETIVO", mapOf("origen" to "DESLIZADOR", "objetivo_antes" to a.objetivoDb, "objetivo" to objetivo.toDouble()))
+                            alcance.launch { RepoAjustes.objetivo(ctx, objetivo.toDouble()) }
+                        })
                     Text("También se fija solo: cuando cambias el volumen con los botones, ese nivel pasa a ser el objetivo.",
                         style = MaterialTheme.typography.bodySmall)
 
@@ -195,13 +201,19 @@ private fun Principal(abrirAyuda: () -> Unit, abrirHistorial: () -> Unit, abrirE
                     Spacer(Modifier.padding(4.dp))
                     Text("Intensidad: ${intensidad.toInt()} de 5 " + if (intensidad < 2.5f) "(suave)" else if (intensidad > 3.5f) "(fuerte)" else "")
                     Slider(intensidad, { intensidad = it }, valueRange = 1f..5f, steps = 3,
-                        onValueChangeFinished = { alcance.launch { RepoAjustes.intensidad(ctx, intensidad.toInt()) } })
+                        onValueChangeFinished = {
+                            Observador.anotar(ctx, "AJUSTES", mapOf("que" to "intensidad", "de" to a.intensidad, "a" to intensidad.toInt()))
+                            alcance.launch { RepoAjustes.intensidad(ctx, intensidad.toInt()) }
+                        })
 
                     var maximo by remember(a.pasoMax) { mutableFloatStateOf(a.pasoMax.toFloat()) }
                     Spacer(Modifier.padding(4.dp))
                     Text("Volumen máximo de seguridad: paso ${maximo.toInt()} de 15")
                     Slider(maximo, { maximo = it }, valueRange = 1f..15f, steps = 13,
-                        onValueChangeFinished = { alcance.launch { RepoAjustes.pasoMax(ctx, maximo.toInt()) } })
+                        onValueChangeFinished = {
+                            Observador.anotar(ctx, "AJUSTES", mapOf("que" to "paso_max", "de" to a.pasoMax, "a" to maximo.toInt()))
+                            alcance.launch { RepoAjustes.pasoMax(ctx, maximo.toInt()) }
+                        })
                     Text("La app nunca sube por encima de este paso (tú sí puedes, con los botones).",
                         style = MaterialTheme.typography.bodySmall)
                 }
@@ -253,6 +265,11 @@ private fun DepuracionTarjeta(vivo: Vivo) {
                     OutlinedButton(onClick = { ctx.startService(NiveladorService.intent(ctx, NiveladorService.MARCA_BIEN)) }) { Text("👌 Bien") }
                 }
             }
+            val registro = remember { RegistroObjetivo.de(ctx.filesDir) }
+            LaunchedEffect(Unit) { registro.cargar() }
+            val guardado by registro.resumen.collectAsState()
+            Text("📝 Registro del objetivo: siempre encendido · $guardado. Va dentro de «📤 Por Telegram» " +
+                "aunque el interruptor de arriba esté apagado.", style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(enabled = Depuracion.conGithub(ctx), onClick = { Depuracion.subir(ctx, "enviar") }) { Text("☁️ Subir") }
                 OutlinedButton(onClick = { Depuracion.compartir(ctx, "enviar") }) { Text("📤 Por Telegram") }

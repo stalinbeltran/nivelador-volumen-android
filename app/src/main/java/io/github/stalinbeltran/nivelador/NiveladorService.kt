@@ -57,6 +57,7 @@ class NiveladorService : Service() {
         private const val NOTIF = 1
         private const val PERIODO_MS = 150L
         private const val SIN_MEDIDA_MS = 5000L
+        private const val LATIDO_MS = 15 * 60_000L
         private const val S = AudioManager.STREAM_MUSIC
         private const val TAG = "Nivelador"
 
@@ -126,8 +127,50 @@ class NiveladorService : Service() {
     // Al conectar o quitar auriculares, Android cambia el paso de volumen: hay que saber
     // que cambió la salida ANTES de que Control lo tome por un cambio a mano.
     private val salidas = object : AudioDeviceCallback() {
-        override fun onAudioDevicesAdded(d: Array<out AudioDeviceInfo>?) { forzarSalida = true }
-        override fun onAudioDevicesRemoved(d: Array<out AudioDeviceInfo>?) { forzarSalida = true }
+        override fun onAudioDevicesAdded(d: Array<out AudioDeviceInfo>?) { forzarSalida = true; observarSalida("SALIDA_CONECTADA", d) }
+        override fun onAudioDevicesRemoved(d: Array<out AudioDeviceInfo>?) { forzarSalida = true; observarSalida("SALIDA_QUITADA", d) }
+    }
+
+    // ---- v0.4.10: el registro del objetivo. Sólo observa (ver RegistroObjetivo.kt) ----
+    private val recorte = VentanaRecorte()
+    private val avisoVolumen = Observador.AvisoDeVolumen { recorte.suceso(SystemClock.elapsedRealtime()) }
+    private var escuchoSalidasMs = 0L        // al registrarse, Android avisa enseguida de todo lo ya conectado
+    private var latidoMs = 0L
+    private var ticAnteriorMs = 0L
+    private var huecoMs = 0L                 // el mayor rato sin medir desde el último latido
+
+    private fun observarSalida(que: String, d: Array<out AudioDeviceInfo>?) {
+        val nuevas = d?.filter { !it.isSource }?.map { describir(it) } ?: emptyList()
+        if (nuevas.isEmpty()) return
+        val inicial = SystemClock.uptimeMillis() - escuchoSalidasMs < 1000
+        if (!inicial) { Observador.salidaMs = SystemClock.uptimeMillis(); recorte.suceso(SystemClock.elapsedRealtime()) }
+        Observador.anotar(this, que, mapOf("cuales" to nuevas, "ya_estaban" to inicial))
+    }
+
+    private fun observarObjetivo(origen: String, antes: Double, datos: Map<String, Any?> = emptyMap()) {
+        recorte.suceso(SystemClock.elapsedRealtime())
+        Observador.anotar(this, "OBJETIVO", mapOf("origen" to origen, "objetivo_antes" to antes, "objetivo" to control.objetivo) + datos)
+    }
+
+    /** En cada tic: el latido, y el recorte de la traza cuando toca. */
+    private fun observarTic() {
+        try {
+            val ahora = SystemClock.elapsedRealtime() // cuenta también con el teléfono dormido, y no salta si cambia la hora
+            if (ticAnteriorMs > 0) huecoMs = maxOf(huecoMs, ahora - ticAnteriorMs)
+            ticAnteriorMs = ahora
+            if (latidoMs == 0L) latidoMs = ahora
+            if (ahora - latidoMs >= LATIDO_MS) {
+                Observador.anotar(this, "LATIDO", mapOf("mayor_hueco_ms" to huecoMs))
+                latidoMs = ahora; huecoMs = 0
+            }
+            guardarRecorte(false)
+        } catch (_: Throwable) {}
+    }
+
+    private fun guardarRecorte(forzar: Boolean) {
+        val ahora = SystemClock.elapsedRealtime()
+        val desde = recorte.lista(ahora, forzar) ?: return
+        RegistroObjetivo.de(filesDir).recorte(Traza.viva.desde(System.currentTimeMillis() - (ahora - desde)))
     }
 
     private val registro by lazy { Registro.de(filesDir) }
@@ -174,8 +217,8 @@ class NiveladorService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             SALIR -> { detener(); return START_NOT_STICKY }
-            PAUSAR -> { pausado = true; control.reiniciar(); forzarSalida = true }
-            REANUDAR -> { pausado = false; control.reiniciar(); forzarSalida = true }
+            PAUSAR -> { pausado = true; control.reiniciar(); forzarSalida = true; Observador.anotar(this, "PAUSA") }
+            REANUDAR -> { pausado = false; control.reiniciar(); forzarSalida = true; Observador.anotar(this, "REANUDA") }
             OLVIDAR_MODELO -> { olvidarModelo(); control.reiniciar() }
             MARCA_ALTO -> Depuracion.marcar(this, "ALTO")
             MARCA_BAJO -> Depuracion.marcar(this, "BAJO")
@@ -192,16 +235,30 @@ class NiveladorService : Service() {
             } catch (e: Exception) {
                 Log.e(TAG, "startForeground falló", e)
                 Estado.vivo.update { it.copy(corriendo = false, error = "Android no dejó arrancar: ${e.message}") }
+                Observador.anotar(this, "NO_ARRANCO", mapOf("error" to Estado.vivo.value.error))
                 stopSelf()
                 return START_NOT_STICKY
             }
-            if (!arrancarMedidor()) { stopSelf(); return START_NOT_STICKY }
+            if (!arrancarMedidor()) {
+                Observador.anotar(this, "NO_ARRANCO", mapOf("error" to Estado.vivo.value.error))
+                stopSelf(); return START_NOT_STICKY
+            }
             enMarcha = true
             desdeMs = System.currentTimeMillis()
+            escuchoSalidasMs = SystemClock.uptimeMillis()
             audio.registerAudioDeviceCallback(salidas, reloj)
+            avisoVolumen.registrar(this)
             alcance.launch {
+                var primera = true
                 RepoAjustes.flujo(applicationContext).collect { a ->
+                    val antes = control.objetivo
                     control.objetivo = a.objetivoDb
+                    // Lo guardado llega al control: del deslizador, o un eco atrasado de un
+                    // cambio anterior que pisa al nuevo. El eco normal (igual) no se anota.
+                    if (primera) Observador.anotar(this@NiveladorService, "ARRANQUE", Observador.version(this@NiveladorService) +
+                        mapOf("objetivo" to a.objetivoDb, "intensidad" to a.intensidad, "paso_max" to a.pasoMax))
+                    else if (kotlin.math.abs(a.objetivoDb - antes) > 0.05) observarObjetivo("GUARDADO", antes)
+                    primera = false
                     control.intensidad = a.intensidad
                     control.pasoMax = a.pasoMax
                 }
@@ -364,6 +421,10 @@ class NiveladorService : Service() {
                 pasoMaxSistema = max)
         }
         val texto = String.format(Locale.ROOT, "%s → %s · f=%.2f (%s)", antes ?: "arranque", detalle, f, fuente)
+        if (antes != null) {
+            Observador.salidaMs = SystemClock.uptimeMillis()
+            Observador.anotar(this, "SALIDA_ADOPTADA", mapOf("salida_antes" to antes, "salida" to detalle, "f" to f, "f_fuente" to fuente, "tabla_db" to tabla.toList()))
+        }
         if (antes != null) anotar("SALIDA", audio.getStreamVolume(S), audio.getStreamVolume(S), null, texto)
         eventoPendiente = "SALIDA"
         Log.i(TAG, texto)
@@ -380,6 +441,14 @@ class NiveladorService : Service() {
         forzarSalida = false
         val pasoPrevio = pasoVisto
         pasoVisto = paso
+        // Para el registro: lo que el control sabía ANTES de decidir en este tic.
+        val objetivoAntes = control.objetivo
+        val nivelAntes = control.nivelActual
+        val edadNivelS = if (control.nivelMedidoMs < 0) null else (ahora - control.nivelMedidoMs) / 1000.0
+        if (pasoPrevio >= 0 && paso != pasoPrevio) {
+            recorte.suceso(SystemClock.elapsedRealtime())
+            Observador.anotar(this, "PASO_AJENO", mapOf("de" to pasoPrevio, "a" to paso, "nivel" to nivelAntes, "nivel_edad_s" to edadNivelS))
+        }
         val musica = audio.isMusicActive
         val codigo = if (v == null) Visualizer.ERROR_NO_INIT
             else try { v.getMeasurementPeakRms(medida) } catch (_: Throwable) { Visualizer.ERROR }
@@ -413,6 +482,9 @@ class NiveladorService : Service() {
             recuperacion.tic(ahora, true, diagnostico)
             val d = control.paso(ahora, medido, musica, paso)
             motivo = d.motivo; contenido = d.contenidoDb; salida = d.salidaDb
+            if (control.objetivo != objetivoAntes || d.evento == Control.Evento.MANUAL) observarObjetivo(
+                if (d.evento == Control.Evento.MANUAL) "PASO_AJENO" else d.evento.name, objetivoAntes,
+                mapOf("a" to paso, "nivel" to nivelAntes, "nivel_edad_s" to edadNivelS, "medido" to medido, "musica" to musica, "motivo" to d.motivo))
             // MANUAL: sin "nivel" (lo de entonces es el objetivo nuevo, que ya va en su
             // columna). MODELO sin paso: se anota aquí; con paso, al aplicarlo.
             if (d.evento != Control.Evento.NINGUNO) evento = d.evento.name
@@ -426,6 +498,7 @@ class NiveladorService : Service() {
             }
             d.paso?.let { pedido ->
                 try {
+                    Observador.propio(pedido)
                     audio.setStreamVolume(S, pedido, 0)
                     pasoVisto = pedido
                     anotar(d.evento.name, paso, pedido, d.salidaDb, d.motivo) // sólo si se pidió de verdad
@@ -440,6 +513,8 @@ class NiveladorService : Service() {
                 reloj.postDelayed({
                     val real = audio.getStreamVolume(S)
                     if (enMarcha && real != pedido) {
+                        recorte.suceso(SystemClock.elapsedRealtime())
+                        Observador.anotar(this, "NO_APLICADO", mapOf("de" to pedido, "a" to real))
                         control.noAplicado(real)
                         pasoVisto = real
                         // Subiendo en auriculares, lo normal es el límite de volumen seguro de
@@ -460,6 +535,7 @@ class NiveladorService : Service() {
         Traza.viva.anotar(Muestra(System.currentTimeMillis(), medido, contenido, salida, control.objetivo,
             control.bandaBaja, control.bandaAlta, pasoAhora, musica, control.f, Estado.vivo.value.salida,
             ticMs, evento, motivo, Depuracion.mic?.nivelDb))
+        observarTic()
         val bajo = control.bajoDesde()
         Estado.vivo.update {
             it.copy(
@@ -524,7 +600,16 @@ class NiveladorService : Service() {
         return b.build()
     }
 
+    /** Fin del registro: lo que quede a medias y la parada. Sin esta línea, a la app la mataron. */
+    private fun observarParada(como: String) {
+        if (!enMarcha) return
+        try { guardarRecorte(true) } catch (_: Throwable) {}
+        Observador.anotar(this, "PARADA", mapOf("como" to como, "objetivo" to control.objetivo))
+        avisoVolumen.quitar(this)
+    }
+
     private fun detener() {
+        observarParada("salir")
         enMarcha = false
         Depuracion.parar()
         try { audio.unregisterAudioDeviceCallback(salidas) } catch (_: Throwable) {}
@@ -537,6 +622,7 @@ class NiveladorService : Service() {
     }
 
     override fun onDestroy() {
+        observarParada("onDestroy")
         enMarcha = false
         Depuracion.parar()
         try { audio.unregisterAudioDeviceCallback(salidas) } catch (_: Throwable) {}

@@ -22,6 +22,34 @@ def num(x):
         return None
 
 
+def resumen_registro(texto):
+    """Cada cambio del objetivo con lo que hace falta para la tabla de causas del
+    diagnóstico 2026-12-25-objetivo-baja-solo. NO decide la causa: enseña el dato."""
+    s = []
+    for l in texto.splitlines():
+        try:
+            s.append(json.loads(l))
+        except ValueError:
+            pass                     # una línea cortada a medias no tapa las demás
+    s.sort(key=lambda x: x["ms"])
+    if not s:
+        return ["registro del objetivo: vacío (¿app anterior a v0.4.10?)"]
+    cuenta = {}
+    for x in s:
+        cuenta[x["suceso"]] = cuenta.get(x["suceso"], 0) + 1
+    L = [f"registro del objetivo: {s[0]['hora']} → {s[-1]['hora']} · " + ", ".join(f"{k} {v}" for k, v in sorted(cuenta.items()))]
+    L.append("  hora                 origen       objetivo        paso  música  edad_nivel  tras_salida  pantalla  salida")
+    seg = lambda v, k=1: "—" if v is None else f"{v / k:.1f}s"
+    si = lambda v: {True: "sí", False: "no"}.get(v, "—")
+    for x in s:
+        if x["suceso"] == "OBJETIVO":
+            L.append(f"  {x['hora'][:19]}  {x.get('origen', ''):<11} {x['objetivo_antes']:6.1f}→{x['objetivo']:6.1f}  {x.get('paso')!s:>4}  {si(x.get('musica')):<6}"
+                     f"  {seg(x.get('nivel_edad_s')):>9}  {seg(x.get('ms_salida'), 1000):>10}   {si(x.get('pantalla')):<7}  {x.get('salida', '')[:40]}")
+        elif x["suceso"] in ("ARRANQUE", "PARADA", "NO_ARRANCO", "SALIDA_CONECTADA", "SALIDA_QUITADA") and not x.get("ya_estaban"):
+            L.append(f"  {x['hora'][:19]}  · {x['suceso']} {', '.join(x.get('cuales', []))}{x.get('como', '')}{x.get('error') or ''}")
+    return L
+
+
 def main():
     src = Path(sys.argv[1])
     out = Path(sys.argv[2]) if len(sys.argv) > 2 else src.with_suffix("")
@@ -32,6 +60,8 @@ def main():
     traza = gz(d.get("traza_csv_gz_b64"))
     (out / "traza.csv").write_text(traza)
     (out / "historial.tsv").write_text(gz(d.get("historial_tsv_gz_b64")))
+    registro = gz(d.get("registro_objetivo_gz_b64"))   # desde v0.4.10
+    (out / "registro-objetivo.jsonl").write_text(registro)
     filas = list(csv.DictReader(io.StringIO(traza)))
     e, s, a = d["estado"], d["sesion"], d["app"]
     L = []
@@ -62,6 +92,9 @@ def main():
             (out / nombre).write_bytes(base64.b64decode(clip))
         L.append(f"  #{m['n']} {m['hora']} {m['tipo']:<4} paso {m['paso']} oyes {m.get('oyes_db')} obj {m.get('objetivo_db')} "
                  f"medido {m.get('medido_db')} f {m.get('f')} mic {m.get('microfono_db')} · {m.get('motivo')} · {nombre or m.get('clip','')}")
+    if d.get("registro_objetivo_error"):
+        L.append(f"⚠ registro del objetivo: {d['registro_objetivo_error']}")
+    L += resumen_registro(registro)
     texto = "\n".join(L)
     (out / "resumen.txt").write_text(texto + "\n")
     print(texto)

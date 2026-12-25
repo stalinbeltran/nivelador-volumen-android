@@ -98,6 +98,7 @@ class Calibracion(private val audio: AudioManager, private val prefs: SharedPref
     }
 
     private fun fijarVolumen(paso: Int): Boolean = try {
+        Observador.propio(paso)
         audio.setStreamVolume(S, paso, 0); true
     } catch (_: Throwable) { false }
 

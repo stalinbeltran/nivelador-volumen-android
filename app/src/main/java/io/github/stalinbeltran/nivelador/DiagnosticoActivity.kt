@@ -252,6 +252,7 @@ class DiagnosticoActivity : Activity() {
         // Se prueba BAJANDO un paso (seguro); sólo si ya está en el mínimo, se sube uno.
         val objetivo = if (antes > minimo) antes - 1 else antes + 1
         try {
+            Observador.propio(objetivo)
             audio.setStreamVolume(s, objetivo, 0)
         } catch (e: Throwable) {
             pruebaVolumen = "❌ setStreamVolume lanzó ${e.javaClass.simpleName}: ${e.message}"
@@ -259,6 +260,7 @@ class DiagnosticoActivity : Activity() {
         }
         reloj.postDelayed({
             val leido = audio.getStreamVolume(s)
+            Observador.propio(antes)
             audio.setStreamVolume(s, antes, 0)
             reloj.postDelayed({
                 val restaurado = audio.getStreamVolume(s)

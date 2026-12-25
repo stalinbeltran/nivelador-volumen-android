@@ -270,6 +270,12 @@ object Depuracion {
         o.put("traza_csv_gz_b64", gzB64(Traza.csv(traza)))
         val hist = File(ctx.filesDir, "ajustes.tsv")
         o.put("historial_tsv_gz_b64", if (hist.exists()) gzB64("ms\ttipo\tde\ta\tnivel_db\tobjetivo_db\tsalida\tmotivo\n" + hist.readText()) else null)
+        // El registro siempre encendido (RegistroObjetivo): sucesos y recortes, jsonl.
+        o.put("registro_objetivo_gz_b64", try {
+            val b = ByteArrayOutputStream()
+            RegistroObjetivo.de(ctx.applicationContext.filesDir).comprimirEn(b)
+            Base64.encodeToString(b.toByteArray(), Base64.NO_WRAP)
+        } catch (e: Throwable) { o.put("registro_objetivo_error", e.toString()); null })
         return o.toString()
     }
 

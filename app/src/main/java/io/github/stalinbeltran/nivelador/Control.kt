@@ -97,6 +97,11 @@ class Control(
     )
 
     private var nivel: Double? = null          // contenido estimado (dB)
+    /** Sólo para el registro del objetivo: el nivel en uso y cuándo se midió (−1 = nunca).
+     *  Nada decide con esto; un nivel viejo es la huella del «baja sin audio». */
+    val nivelActual: Double? get() = nivel
+    var nivelMedidoMs = -1L
+        private set
     private var ultimoMs = -1L
     private var pasoPuesto: Int? = null        // el último que puse YO (o el que adopté)
     private var cambioPropioMs = Long.MIN_VALUE / 2
@@ -174,6 +179,7 @@ class Control(
             n0 + (c - n0) * (1 - exp(-dt / tau))
         }
         nivel = n
+        nivelMedidoMs = ahoraMs
         val salida = n + dbDePaso(pasoActual)
         val error = salida - objetivo
 

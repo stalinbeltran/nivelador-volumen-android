@@ -1,7 +1,7 @@
 # 2026-12-25 · El objetivo baja solo: qué se sabe y cómo depurarlo
 
-> **ESTADO: PROPUESTA. El registro (§3) NO está implementado; espera el visto bueno del dueño.**
-> El comportamiento de la app no se toca en esta fase: sólo se registra. El arreglo viene después, con los datos.
+> **ESTADO: el registro (§3) está EN MARCHA desde v0.4.10 (2026-12-25). Falta: recoger 3–5 días de datos y
+> analizarlos (§4).** El comportamiento de la app no se ha tocado: el arreglo viene después, con los datos.
 
 **Lo que ve el dueño:** (A) al conectar los auriculares Android baja el volumen y la app cambia el objetivo;
 (B) sin audio en el teléfono, el objetivo baja sin que él lo toque.
@@ -31,53 +31,58 @@ ninguna fila que los explique).
 **No.** Diría *cuándo* cayó, que es lo que ya se ve en la figura, no *por qué*. Hace falta el contexto de cada cambio
 y los cambios de volumen que **no** movieron el objetivo, para comparar.
 
-## 3. El registro propuesto (v0.4.10)
+## 3. El registro (v0.4.10)
 
-Un fichero por día, `registro-objetivo/AAAA-MM-DD.jsonl`, una línea por suceso:
+Dos ficheros por día en la carpeta privada de la app, `registro-objetivo/`: `sucesos-AAAA-MM-DD.jsonl` y
+`recortes-AAAA-MM-DD.jsonl`. Una línea JSON por suceso. Código: `RegistroObjetivo.kt` (fichero) y `Observador.kt`
+(contexto); los enganches están en `NiveladorService.kt`, buscando `Observador.` y `observar`.
 
 | suceso | cuándo |
 |---|---|
-| `OBJETIVO` | cambia el objetivo: antes, después y **origen** (`DESLIZADOR`, `PASO_AJENO`, `MODELO`) |
+| `OBJETIVO` | cambia el objetivo: `objetivo_antes`, `objetivo` y **`origen`** |
+| ↳ `DESLIZADOR` | tú, en la pantalla |
+| ↳ `PASO_AJENO` | la app tomó por tuyo un cambio de volumen |
+| ↳ `MODELO` | la app cambió f |
+| ↳ `GUARDADO` | llegó al nivelador el valor guardado: tras un `DESLIZADOR` es lo normal; **sin él**, un eco atrasado pisó un valor nuevo |
 | `PASO_AJENO` | el paso cambió y no fue la app, **aunque el objetivo no se mueva** |
-| `SALIDA` | se conecta o desconecta algo, y cuándo la app lo adopta |
-| `AJUSTES` | cambia la intensidad o el máximo de seguridad |
-| `ARRANQUE` · `PARADA` · `PAUSA` | con la versión, y el paso y el objetivo que encontró al arrancar |
-| `LATIDO` | cada 15 min: distingue «no pasó nada» de «MIUI mató la app» |
+| `AVISO_VOLUMEN` | cada paso exacto según Android (aviso no documentado: puede no llegar en HyperOS) |
+| `NO_APLICADO` | la app pidió un paso y el sistema dejó otro |
+| `SALIDA_CONECTADA` · `SALIDA_QUITADA` · `SALIDA_ADOPTADA` | Android avisa del aparato, y cuándo la app pasa a usarlo |
+| `AJUSTES` · `PAUSA` · `REANUDA` · `APP_ABIERTA` | lo que haces en la app |
+| `ARRANQUE` · `PARADA` · `NO_ARRANCO` | un `ARRANQUE` sin `PARADA` antes = a la app la mataron |
+| `LATIDO` | cada 15 min, con el mayor rato que estuvo sin medir |
+| `RECORTE` | la traza cada 150 ms, de 10 s antes a 5 s después; los sucesos seguidos se juntan |
 
-**Cada línea lleva:** hora con zona, paso antes y después, objetivo, nivel usado y **su edad** (segundos desde la última
-medida válida: es la prueba de B), si suena algo y qué tipo de app lo reproduce, medido, f, salida y conectadas,
-**ms desde el último cambio de salida** (la prueba de A), ms desde el último cambio propio, pantalla encendida, modo de
-timbre y volumen de los demás canales.
+**Campos que deciden:** `nivel_edad_s` (segundos desde la última medida válida: la prueba de B), `ms_salida` (desde el
+último cambio de salida: la prueba de A), `musica`, `ms_propio` y `paso_propio` (último cambio que hizo la app,
+calibración y prueba de volumen incluidas), `pantalla`, `bloqueado`, `reproduce_usos` (1 = música o vídeo, 2 = llamada,
+5 = notificación, 6 = timbre, 14 = juego), `otros_volumenes`, `nivelador`, `diagnostico_abierto`.
 
-**Y un recorte de la traza** (10 s antes y 5 s después, cada 150 ms) en cada `PASO_AJENO` y `OBJETIVO`: distingue una
-tecla (pasos de uno en uno) de un salto del sistema (11→3 de golpe). Además se escucha el aviso de Android
-`VOLUME_CHANGED_ACTION`, que da cada paso exacto; no está documentado, así que es un extra y puede no llegar en HyperOS.
-
-- **Android no dice quién cambió el volumen.** Se deduce de lo anterior; no habrá una columna «fue el sistema».
-- **Empieza solo**, sin botón: escribe siempre que la app o el nivelador estén vivos. Todo lo que puede cambiar el
-  objetivo vive en ese proceso, así que con la app cerrada no se pierde ningún cambio.
-  ⚠ Tras actualizar, Android deja el nivelador parado: hay que **abrir la app y comprobar «Activo»**. Arrancarlo solo
-  sería cambiar el comportamiento, y no se hace *(leído, no comprobado en el teléfono)*.
-- **Tamaño** *(estimado, no medido)*: ~0,2 MB al día. Tope de 10 MB: al llegar se borran primero los recortes más
-  viejos, nunca los sucesos. El bot admite ficheros de hasta 20 MB.
+- **Android no dice quién cambió el volumen.** Se deduce de lo anterior; no hay una columna «fue el sistema».
+- **Siempre encendido**, sin botón, y **no depende del interruptor «🐞 Depuración en línea»** (ése es el del micrófono).
+  La tarjeta enseña cuántos sucesos lleva. ⚠ Tras actualizar, Android deja el nivelador parado: hay que **abrir la app y
+  comprobar «Activo»** *(leído, no comprobado en el teléfono)*. Con el nivelador apagado sólo se anota lo de la pantalla.
+- **Tamaño**: un suceso ocupa ~0,7 KB y un recorte de 15 s ~5 KB *(medidos en el test: 46 bytes por fila)*; ~0,2 MB al día *(estimado)*. Al
+  pasar de 10 MB se borran los días de recortes más viejos, nunca los sucesos. Tope de sucesos: 2 MB al día.
 - **Sin micrófono ni audio.** Lleva horas de uso y nombres de auriculares: no va a este repo, que es público.
-- **Se manda con el botón que ya existe** («🐞 Depuración en línea» → «📤 Por Telegram»), que no necesita sesión
-  encendida. El json gana el campo `registro_objetivo_gz_b64`.
+- **Se manda con «📤 Por Telegram»**, con el interruptor apagado también: campo `registro_objetivo_gz_b64` del json.
 
-**Cómo se comprueba que no cambia el comportamiento:** `Control.kt` sólo gana lecturas (la edad del nivel); un test pasa
-la misma secuencia por el control con y sin registro y exige decisiones idénticas; el fichero se escribe en su propio
-hilo y sus fallos se tragan, como en `Registro.kt`.
+**Que no cambia el comportamiento, comprobado:** el `Control.kt` nuevo y el de v0.4.9 dieron decisiones, objetivo y f
+**idénticos en 2.000.000 de tics** aleatorios (400 semillas; 19.205 ajustes, 7.341 cambios manuales, 101 de modelo).
+Y `ServicioRegistroTest` arranca el servicio real sobre un Android simulado, reproduce A y B y exige que queden escritos.
+
+⚠ **NO probado en el teléfono:** que HyperOS mande `AVISO_VOLUMEN` y el tamaño real por día.
 
 ## 4. Procedimiento
 
 ### El dueño
 
-1. **Antes de actualizar, opcional y recomendado:** 🐞 Depuración en línea → «📤 Por Telegram». El historial del 17 a
-   hoy ya reconoce los auriculares (v0.4.9) y puede enseñar el caso A sin esperar.
-2. Instalar v0.4.10 **encima** (sin desinstalar: se perdería el historial), abrir la app y comprobar «Activo».
+1. Instalar v0.4.10 **encima** (sin desinstalar: se perdería el historial), abrir la app y comprobar «Activo».
+2. En «🐞 Depuración en línea» tiene que poner «📝 Registro del objetivo: siempre encendido · N sucesos». El interruptor
+   de esa tarjeta **no** hace falta.
 3. Usar el teléfono normal 3–5 días, conectando los auriculares **con música sonando y sin ella**.
 4. Si nota que el objetivo bajó, apuntar la hora aproximada. No hace falta más.
-5. «📤 Por Telegram» al tema del bot con `/use c`, y decir: *«depura el objetivo que baja solo del nivelador»*.
+5. «📤 Por Telegram» (en esa tarjeta) al tema del bot con `/use c`, y decir: *«depura el objetivo que baja solo del nivelador»*.
 
 ### Claude, en un dev nuevo
 
@@ -86,7 +91,8 @@ hilo y sus fallos se tragan, como en `Registro.kt`.
    Copiarlo a `foveal-vision-data/temporal/nivelador/<fecha>/`, commit y push. **Nunca a este repo.**
 3. **Abrirlo:** `python3 -I herramientas/leer_sesion.py <json> <carpeta>` y luego
    `python3 -I diagnosticos/2026-12-25-objetivo-baja-solo/analizar.py <carpeta>/historial.tsv`.
-   Al implementar §3, `leer_sesion.py` tiene que sacar también `registro-objetivo.jsonl`, en el mismo commit.
+   El primero saca `registro-objetivo.jsonl` y lista **cada cambio del objetivo** con las columnas de la tabla de abajo;
+   el segundo mira el historial de siempre, que llega hasta antes de v0.4.10.
    ⚠ `analizar.py` usa la curva del **altavoz**; desde v0.4.9 las filas con auriculares llevan otra (`tabla_db` del json).
 4. **Clasificar cada bajada con esta tabla, escrita ANTES de tener los datos:**
 
@@ -97,6 +103,7 @@ hilo y sus fallos se tragan, como en `Registro.kt`.
 | **B** sin audio | sin música y nivel con edad > 2 s | sin audio, adoptar el paso sin tocar el objetivo |
 | **B, tecla** | lo mismo, pasos de uno en uno y pantalla encendida | el mismo; preguntar al dueño si fue él |
 | **C** modelo | origen `MODELO` | revisar `cambiarModelo` |
+| **D** eco | `GUARDADO` sin un `DESLIZADOR` justo antes | no dejar que un valor guardado viejo pise al nuevo |
 | **ninguna** | no encaja en nada | **decirlo**, no forzarlo |
 
 5. **Dar por probada una causa** si explica ≥ 3 bajadas del registro, o las que el dueño apuntó. Con menos, pedir más días.
@@ -124,13 +131,13 @@ for f in nivelador.jks keystore.pass; do git cat-file blob origin/main:claves/ni
 chmod 600 ~/.config/nivelador/*
 ```
 
-Compilar: `./gradlew assembleDebug testDebugUnitTest`. La del teléfono, que será la **10** (la publicada es v0.4.9):
+Compilar: `./gradlew assembleDebug testDebugUnitTest`. La del teléfono (la publicada es v0.4.10; la siguiente es la **11**):
 
 ```bash
 NIV_KEYSTORE_FILE=~/.config/nivelador/nivelador.jks NIV_KEYSTORE_PASSWORD=$(cat ~/.config/nivelador/keystore.pass) \
-  NIV_VERSION_CODE=10 ./gradlew assembleRelease
+  NIV_VERSION_CODE=11 ./gradlew assembleRelease
 ~/Android/Sdk/build-tools/35.0.0/apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk
-# la huella SHA-256 tiene que ser la de firma.sha256; se publica como Release v0.4.10 con el nombre nivelador.apk
+# la huella SHA-256 tiene que ser la de firma.sha256; se publica como Release v0.4.11 con el nombre nivelador.apk
 ```
 
 `Sim.kt` necesita `kotlinc` 2.2.21 (zip de las releases de JetBrains/kotlin); el comando está en su cabecera.
@@ -146,6 +153,7 @@ NIV_KEYSTORE_FILE=~/.config/nivelador/nivelador.jks NIV_KEYSTORE_PASSWORD=$(cat 
 - **Salida**: por dónde suena: altavoz, bluetooth, cable.
 - **f**: cuánto del volumen ve el medidor (1 en el altavoz, 0 en bluetooth). **Modelo**: el f en uso.
 - **Tic**: cada medida de la app, una cada 150 ms. **Traza**: la lista de tics.
+- **Suceso**: una línea del registro. **Recorte**: la traza de alrededor de un suceso. **Latido**: «sigo vivo», cada 15 min.
 - **Volumen seguro**: el límite de Android para auriculares.
 
 ## Procedencia

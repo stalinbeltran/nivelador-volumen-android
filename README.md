@@ -4,11 +4,14 @@ App para mantener un nivel de escucha constante en todo el teléfono (Xiaomi Red
 MIUI/HyperOS, Android 13+), sin root: baja el volumen cuando lo que suena va muy fuerte y
 lo sube cuando va muy bajo.
 
-## ⏳ PENDIENTE (2026-12-25): el objetivo baja solo — registro propuesto, sin implementar
+## v0.4.10 (2026-12-25): registro SIEMPRE encendido de por qué cambia el objetivo
 
-Al conectar auriculares o sin audio, el objetivo cambia sin que el dueño lo toque. Lo medido, el registro
-propuesto para v0.4.10 y **el procedimiento entero** (qué hace el dueño, qué hace Claude y cómo preparar un dev
-nuevo) están en [`diagnosticos/2026-12-25-objetivo-baja-solo/`](diagnosticos/2026-12-25-objetivo-baja-solo/).
+⏳ **PENDIENTE: recoger 3–5 días de datos y analizarlos.** Al conectar auriculares o sin audio, el objetivo cambia sin
+que el dueño lo toque. Esta versión **no cambia cómo nivela**: sólo lo anota todo, sin activar nada, y se manda con
+«📤 Por Telegram». Lo ya medido, qué se anota y **el procedimiento entero** (dueño, Claude y cómo preparar un dev
+nuevo), en [`diagnosticos/2026-12-25-objetivo-baja-solo/`](diagnosticos/2026-12-25-objetivo-baja-solo/).
+
+⚠ **NO probado en el teléfono**: compila, tests en verde (incluido el servicio real sobre un Android simulado), misma firma.
 
 ## v0.4.9 (2026-12-17): el audio iba a unos auriculares bluetooth y la app creía que era el altavoz
 
